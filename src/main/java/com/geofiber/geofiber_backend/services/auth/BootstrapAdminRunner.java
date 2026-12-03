@@ -1,5 +1,9 @@
 package com.geofiber.geofiber_backend.services.auth;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantEntity;
+import com.geofiber.geofiber_backend.entities.user.AppUserEntity;
+import com.geofiber.geofiber_backend.security.TenantContext;
+
 import com.geofiber.geofiber_backend.enums.user.UserRoleEnum;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -35,9 +39,17 @@ public class BootstrapAdminRunner implements ApplicationRunner {
                 throw new IllegalStateException(
                     "Nenhum usuário cadastrado. Defina ADMIN_EMAIL e ADMIN_PASSWORD para criar o administrador inicial.");
             }
-            users.create(name, email, password, UserRoleEnum.ADMIN);
+            users.ensureInitialTenant();
+            AppUserEntity admin = users.create(name, email, password);
+            users.joinInitialTenant(admin.getId(), UserRoleEnum.ADMIN);
         }
-        users.firstAdmin().ifPresent(admin -> users.adoptLegacyRows(admin.getId()));
+        if (isBlank(email)) {
+            return;
+        }
+        users.findByEmail(email).ifPresent(admin -> {
+            users.grantPlatformAdmin(admin.getId());
+            TenantContext.runAs(TenantEntity.INITIAL_ID, () -> users.adoptLegacyRows(admin.getId()));
+        });
     }
 
     private static boolean isBlank(String value) {

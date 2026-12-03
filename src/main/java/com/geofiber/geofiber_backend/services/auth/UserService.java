@@ -1,5 +1,15 @@
 package com.geofiber.geofiber_backend.services.auth;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantEntity;
+import com.geofiber.geofiber_backend.entities.tenant.TenantMembershipEntity;
+import com.geofiber.geofiber_backend.repositories.tenant.TenantMembershipRepository;
+import com.geofiber.geofiber_backend.repositories.tenant.TenantRepository;
+import com.geofiber.geofiber_backend.dto.platform.PlatformUserResponse;
+import com.geofiber.geofiber_backend.dto.user.CreateUserResponse;
+import com.geofiber.geofiber_backend.dto.user.UserResponse;
+import com.geofiber.geofiber_backend.enums.tenant.TenantKindEnum;
+import com.geofiber.geofiber_backend.services.common.ServiceErrors;
+
 import com.geofiber.geofiber_backend.entities.user.AppUserEntity;
 import com.geofiber.geofiber_backend.enums.user.UserRoleEnum;
 import com.geofiber.geofiber_backend.repositories.user.AppUserRepository;
@@ -13,7 +23,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 import static com.geofiber.geofiber_backend.services.common.ServiceErrors.badRequest;
@@ -31,40 +43,124 @@ public class UserService {
     private final RefreshTokenRepository tokens;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbc;
+    private final TenantRepository tenants;
+    private final TenantMembershipRepository memberships;
 
     public UserService(AppUserRepository users, RefreshTokenRepository tokens,
-                       PasswordEncoder passwordEncoder, JdbcTemplate jdbc) {
+                       PasswordEncoder passwordEncoder, JdbcTemplate jdbc,
+                       TenantRepository tenants, TenantMembershipRepository memberships) {
+        this.tenants = tenants;
+        this.memberships = memberships;
         this.users = users;
         this.tokens = tokens;
         this.passwordEncoder = passwordEncoder;
         this.jdbc = jdbc;
     }
 
-    /** Todos os usuários, por nome. Inclui inativos. */
-    @Transactional(readOnly = true)
-    public List<AppUserEntity> list() {
-        return users.findAllByOrderByNameAsc();
+    /**
+     * Cadastra um membro no provedor. E-mail novo: cria o usuário. E-mail que já existe (de outro
+     * provedor): só cria o vínculo, sem mudar nome nem senha. Em provedor de demonstração, e-mail
+     * existente é recusado, para não pendurar uma conta real num sandbox.
+     */
+    public CreateUserResponse addMember(UUID tenantId, String name, String email, String rawPassword,
+                                        UserRoleEnum role) {
+        TenantEntity tenant = tenants.findById(tenantId).orElseThrow(ServiceErrors.notFound("Tenant"));
+        Optional<AppUserEntity> existing = users.findByEmailIgnoreCase(email);
+        if (existing.isEmpty()) {
+            AppUserEntity user = create(name, email, rawPassword);
+            return new CreateUserResponse(UserResponse.from(addMembership(user, tenant, role)), false);
+        }
+        AppUserEntity user = existing.get();
+        if (memberships.findByUserIdAndTenantId(user.getId(), tenantId).isPresent()) {
+            throw conflict("Este usuário já está neste provedor.");
+        }
+        if (tenant.getKind() == TenantKindEnum.SANDBOX) {
+            throw conflict("Na demonstração só dá para cadastrar e-mails novos.");
+        }
+        return new CreateUserResponse(UserResponse.from(addMembership(user, tenant, role)), true);
     }
 
-    /** Ativa ou desativa um usuário. Desativar revoga todas as sessões dele. */
-    public AppUserEntity setActive(UUID actorId, UUID targetId, boolean active) {
-        AppUserEntity user = findById(targetId);
-        if (!active && actorId.equals(targetId)) {
+    /**
+     * Ativa ou desativa o vínculo com o provedor. Não revoga refresh tokens: o filtro e o refresh conferem o
+     * vínculo, então o acesso a este provedor cai na hora. Revogar faria o token reapresentado parecer roubo e
+     * derrubaria as sessões da pessoa nos outros provedores.
+     */
+    public TenantMembershipEntity setMemberActive(UUID actorId, UUID tenantId, UUID userId, boolean active) {
+        TenantMembershipEntity membership = member(tenantId, userId);
+        if (!active && actorId.equals(userId)) {
             throw conflict("Você não pode desativar a própria conta.");
         }
-        user.setActive(active);
-        if (!active) {
-            revokeSessions(user.getId());
-        }
-        return user;
+        membership.setActive(active);
+        return membership;
     }
 
-    /** Troca a senha e encerra as sessões abertas com a senha antiga. */
-    public void resetPassword(UUID targetId, String rawPassword) {
-        AppUserEntity user = findById(targetId);
+    /** Muda o papel do vínculo. O administrador não muda o próprio papel (evita provedor sem administrador). */
+    public TenantMembershipEntity setMemberRole(UUID actorId, UUID tenantId, UUID userId, UserRoleEnum role) {
+        TenantMembershipEntity membership = member(tenantId, userId);
+        if (actorId.equals(userId)) {
+            throw conflict("Você não pode mudar o próprio papel.");
+        }
+        // O token com o papel antigo deixa de valer no filtro; o refresh emite um com o papel novo.
+        membership.setRole(role);
+        return membership;
+    }
+
+    /**
+     * Troca a senha de um membro e encerra as sessões dele. Só vale para quem trabalha apenas para
+     * este provedor: a senha é da pessoa, não do provedor.
+     */
+    public void resetPassword(UUID tenantId, UUID userId, String rawPassword) {
+        AppUserEntity user = member(tenantId, userId).getUser();
+        if (memberships.countByUserIdAndTenantIdNot(userId, tenantId) > 0) {
+            throw conflict("Este usuário também trabalha para outro provedor; só ele pode trocar a própria senha.");
+        }
         validatePassword(rawPassword);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
         revokeSessions(user.getId());
+    }
+
+    /** Contas por nome, cada uma com os vínculos (dono da plataforma). Duas consultas, sem N+1. */
+    @Transactional(readOnly = true)
+    public List<PlatformUserResponse> listAccounts() {
+        Map<UUID, List<TenantMembershipEntity>> byUser = memberships.findAllWithTenant().stream()
+            .collect(Collectors.groupingBy(membership -> membership.getUser().getId()));
+        return users.findAllByOrderByNameAsc().stream()
+            .map(user -> PlatformUserResponse.from(user, byUser.getOrDefault(user.getId(), List.of())))
+            .toList();
+    }
+
+    /**
+     * Bloqueia ou desbloqueia a conta inteira (dono da plataforma). Bloqueada, a pessoa não entra em
+     * nenhum provedor e as sessões caem na hora. Não vale para a própria conta.
+     */
+    public PlatformUserResponse setAccountActive(UUID actorId, UUID userId, boolean active) {
+        if (!active && actorId.equals(userId)) {
+            throw conflict("Você não pode bloquear a própria conta.");
+        }
+        AppUserEntity user = account(userId);
+        user.setActive(active);
+        if (!active) {
+            revokeSessions(userId);
+        }
+        return PlatformUserResponse.from(user, memberships.findAllWithTenantByUserId(userId));
+    }
+
+    /** Troca a senha de qualquer conta (dono da plataforma) e encerra as sessões. */
+    public void resetAccountPassword(UUID userId, String rawPassword) {
+        AppUserEntity user = account(userId);
+        validatePassword(rawPassword);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        revokeSessions(userId);
+    }
+
+    private AppUserEntity account(UUID userId) {
+        return users.findById(userId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Usuário não encontrado."));
+    }
+
+    private TenantMembershipEntity member(UUID tenantId, UUID userId) {
+        return memberships.findByUserIdAndTenantId(userId, tenantId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Usuário não encontrado."));
     }
 
     @Transactional(readOnly = true)
@@ -88,7 +184,8 @@ public class UserService {
         return users.count();
     }
 
-    public AppUserEntity create(String name, String email, String rawPassword, UserRoleEnum role) {
+    /** Cria a conta (sem vínculo com provedor). */
+    public AppUserEntity create(String name, String email, String rawPassword) {
         validatePassword(rawPassword);
         if (users.findByEmailIgnoreCase(email).isPresent()) {
             throw conflict("E-mail já cadastrado.");
@@ -97,13 +194,55 @@ public class UserService {
         user.setName(name);
         user.setEmail(email);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
-        user.setRole(role);
         return users.save(user);
     }
 
+    /** Vincula ao provedor inicial (V9), se ele existe e o vínculo ainda não. */
+    public void joinInitialTenant(UUID userId, UserRoleEnum role) {
+        AppUserEntity user = findById(userId);
+        tenants.findById(TenantEntity.INITIAL_ID)
+            .filter(tenant -> memberships.findActive(userId, tenant.getId()).isEmpty())
+            .ifPresent(tenant -> addMembership(user, tenant, role));
+    }
+
+    /** Vincula o usuário ao provedor com o papel indicado. */
+    public TenantMembershipEntity addMembership(AppUserEntity user, TenantEntity tenant, UserRoleEnum role) {
+        TenantMembershipEntity membership = new TenantMembershipEntity();
+        membership.setUser(user);
+        membership.setTenant(tenant);
+        membership.setRole(role);
+        return memberships.save(membership);
+    }
+
     @Transactional(readOnly = true)
-    public Optional<AppUserEntity> firstAdmin() {
-        return users.findFirstByRoleOrderByCreatedAtAsc(UserRoleEnum.ADMIN);
+    public Optional<AppUserEntity> findByEmail(String email) {
+        return users.findByEmailIgnoreCase(email);
+    }
+
+    /** Marca o usuário como dono da plataforma (idempotente). */
+    public void grantPlatformAdmin(UUID userId) {
+        findById(userId).setPlatformAdmin(true);
+    }
+
+    /** Garante o provedor inicial ("Provedor principal"), onde entra o primeiro administrador. */
+    public void ensureInitialTenant() {
+        if (!tenants.existsById(TenantEntity.INITIAL_ID)) {
+            TenantEntity tenant = new TenantEntity();
+            tenant.setId(TenantEntity.INITIAL_ID);
+            tenant.setName("Provedor principal");
+            tenants.save(tenant);
+        }
+    }
+
+    /** Membros (vínculos) do provedor, por nome, com o papel e a situação do vínculo. */
+    @Transactional(readOnly = true)
+    public List<TenantMembershipEntity> listMembers(UUID tenantId) {
+        return memberships.findByTenantIdOrderByUserNameAsc(tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<TenantMembershipEntity> membership(UUID userId, UUID tenantId) {
+        return memberships.findByUserIdAndTenantId(userId, tenantId);
     }
 
     /** Atribui ao usuário as linhas sem criador (criadas antes do controle de acesso). */

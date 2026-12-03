@@ -40,7 +40,8 @@ navegador ──https──▶ Netlify ──┬─▶ arquivos do front (dist/g
 > porta 5432**.
 
 Não é preciso criar tabelas nem ativar o PostGIS: na primeira subida o Flyway roda V1..Vn, e a V1 cria a
-extensão.
+extensão. O usuário `postgres` do Supabase pode criar papéis, então a V12 cria sozinha o papel
+`geofiber_tenant`, que isola os provedores (Row Level Security).
 
 ## 3. Render (backend)
 

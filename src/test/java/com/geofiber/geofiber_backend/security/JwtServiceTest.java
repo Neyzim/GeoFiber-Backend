@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,19 +21,31 @@ class JwtServiceTest {
     private static final Instant NOW = Instant.parse("2026-11-21T12:00:00Z");
 
     @Test
-    void issuedTokenVerifiesToSameUserAndRole() {
+    void issuedTokenCarriesTenantRoleAndPlatformFlag() {
         JwtService jwt = new JwtService(SECRET, Clock.fixed(NOW, ZoneOffset.UTC));
         UUID userId = UUID.randomUUID();
+        UUID tenantId = UUID.randomUUID();
 
-        Optional<AuthenticatedUser> user = jwt.verify(jwt.issue(userId, UserRoleEnum.ADMIN));
+        Optional<AuthenticatedUser> user = jwt.verify(jwt.issue(userId, tenantId, UserRoleEnum.MEMBER, true));
 
-        assertEquals(new AuthenticatedUser(userId, UserRoleEnum.ADMIN), user.orElseThrow());
+        assertEquals(new AuthenticatedUser(userId, tenantId, UserRoleEnum.MEMBER, true), user.orElseThrow());
+    }
+
+    @Test
+    void platformTokenHasNoTenant() {
+        JwtService jwt = new JwtService(SECRET, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        AuthenticatedUser user = jwt.verify(jwt.issue(UUID.randomUUID(), null, null, true)).orElseThrow();
+
+        assertNull(user.tenantId());
+        assertNull(user.role());
+        assertTrue(user.platformAdmin());
     }
 
     @Test
     void tamperedTokenIsRejected() {
         JwtService jwt = new JwtService(SECRET, Clock.fixed(NOW, ZoneOffset.UTC));
-        String token = jwt.issue(UUID.randomUUID(), UserRoleEnum.MEMBER);
+        String token = jwt.issue(UUID.randomUUID(), UUID.randomUUID(), UserRoleEnum.MEMBER, false);
         String tampered = token.substring(0, token.length() - 1) + (token.endsWith("A") ? "B" : "A");
 
         assertFalse(jwt.verify(tampered).isPresent());
@@ -43,7 +56,7 @@ class JwtServiceTest {
         JwtService issuer = new JwtService(SECRET, Clock.fixed(NOW.minus(Duration.ofMinutes(16)), ZoneOffset.UTC));
         JwtService verifier = new JwtService(SECRET, Clock.fixed(NOW, ZoneOffset.UTC));
 
-        assertFalse(verifier.verify(issuer.issue(UUID.randomUUID(), UserRoleEnum.MEMBER)).isPresent());
+        assertFalse(verifier.verify(issuer.issue(UUID.randomUUID(), UUID.randomUUID(), UserRoleEnum.MEMBER, false)).isPresent());
     }
 
     @Test

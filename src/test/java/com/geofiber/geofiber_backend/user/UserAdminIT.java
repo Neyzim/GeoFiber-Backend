@@ -14,12 +14,14 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class UserAdminIT extends IntegrationTest {
@@ -43,14 +45,14 @@ class UserAdminIT extends IntegrationTest {
 
     @BeforeEach
     void seedUsers() {
-        adminId = userService.create("Gestor", ADMIN_EMAIL, ADMIN_PASSWORD, UserRoleEnum.ADMIN).getId();
-        memberId = userService.create("Membro", MEMBER_EMAIL, MEMBER_PASSWORD, UserRoleEnum.MEMBER).getId();
-        adminToken = jwtService.issue(adminId, UserRoleEnum.ADMIN);
+        adminId = newUser("Gestor", ADMIN_EMAIL, ADMIN_PASSWORD, tenantId, UserRoleEnum.ADMIN);
+        memberId = newUser("Membro", MEMBER_EMAIL, MEMBER_PASSWORD, tenantId, UserRoleEnum.MEMBER);
+        adminToken = tokenFor(adminId, tenantId, UserRoleEnum.ADMIN);
     }
 
     @Test
     void memberCannotCreateUsers() throws Exception {
-        String memberToken = jwtService.issue(memberId, UserRoleEnum.MEMBER);
+        String memberToken = tokenFor(memberId, tenantId, UserRoleEnum.MEMBER);
 
         createUser(memberToken, "novo@teste.com", "senha-novo-123", "MEMBER")
             .andExpect(status().isForbidden());
@@ -90,7 +92,7 @@ class UserAdminIT extends IntegrationTest {
 
     @Test
     void memberCannotListUsers() throws Exception {
-        String memberToken = jwtService.issue(memberId, UserRoleEnum.MEMBER);
+        String memberToken = tokenFor(memberId, tenantId, UserRoleEnum.MEMBER);
         mockMvc.perform(get("/api/v1/users").header("Authorization", "Bearer " + memberToken))
             .andExpect(status().isForbidden());
     }
@@ -110,20 +112,21 @@ class UserAdminIT extends IntegrationTest {
         setActive(adminToken, memberId, false).andExpect(status().isOk());
 
         mockMvc.perform(post("/api/v1/auth/refresh").cookie(cookie)).andExpect(status().isUnauthorized());
+        // Sem outro provedor ativo, o login responde "não está em nenhum provedor ativo".
         mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"" + MEMBER_EMAIL + "\",\"password\":\"" + MEMBER_PASSWORD + "\"}"))
-            .andExpect(status().isUnauthorized());
+            .andExpect(status().isForbidden());
     }
 
     @Test
-    void accessTokenOfDeactivatedMemberStaysValidUntilItExpires() throws Exception {
-        String memberToken = jwtService.issue(memberId, UserRoleEnum.MEMBER);
+    void accessTokenOfDeactivatedMemberStopsWorkingAtOnce() throws Exception {
+        String memberToken = tokenFor(memberId, tenantId, UserRoleEnum.MEMBER);
 
         setActive(adminToken, memberId, false).andExpect(status().isOk());
 
-        // Documentado no desenho: o access token dura até 15 minutos mesmo após a desativação.
+        // Vários provedores: o filtro confere o vínculo a cada requisição, então o acesso cai na hora.
         mockMvc.perform(get("/api/v1/boxes").header("Authorization", "Bearer " + memberToken))
-            .andExpect(status().isOk());
+            .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -150,6 +153,133 @@ class UserAdminIT extends IntegrationTest {
     @Test
     void unknownUserIsNotFound() throws Exception {
         setActive(adminToken, UUID.randomUUID(), false).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void listsOnlyMembersOfCurrentTenant() throws Exception {
+        newUser("fora@teste.com", newTenant("Outro"), UserRoleEnum.ADMIN);
+
+        mockMvc.perform(get("/api/v1/users").header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[*].email").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("fora@teste.com"))))
+            .andExpect(jsonPath("$[*].email").value(org.hamcrest.Matchers.hasItem(MEMBER_EMAIL)));
+    }
+
+    @Test
+    void creatingExistingEmailAddsMembershipKeepingPassword() throws Exception {
+        UUID other = newTenant("Outro");
+        newUser("Terceira", "terceira@teste.com", "senha-antiga-123", other, UserRoleEnum.MEMBER);
+
+        createUser(adminToken, "terceira@teste.com", "senha-ignorada-123", "MEMBER")
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.existingUser").value(true))
+            .andExpect(jsonPath("$.user.email").value("terceira@teste.com"))
+            .andExpect(jsonPath("$.user.role").value("MEMBER"));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"terceira@teste.com\",\"password\":\"senha-antiga-123\",\"tenantId\":\""
+                    + tenantId + "\"}"))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void creatingNewUserReportsNotExisting() throws Exception {
+        createUser(adminToken, "nova@teste.com", "senha-nova-123", "ADMIN")
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.existingUser").value(false))
+            .andExpect(jsonPath("$.user.role").value("ADMIN"));
+    }
+
+    @Test
+    void creatingExistingEmailInSandboxIs409() throws Exception {
+        UUID sandbox = UUID.randomUUID();
+        jdbc.update("INSERT INTO tenant (id, name, kind, active, expires_at) "
+            + "VALUES (?, 'Demonstração', 'SANDBOX', true, now() + interval '1 day')", sandbox);
+        UUID visitor = newUser("visitante@teste.com", sandbox, UserRoleEnum.ADMIN);
+
+        createUser(tokenFor(visitor, sandbox, UserRoleEnum.ADMIN), MEMBER_EMAIL, "senha-qualquer-123", "MEMBER")
+            .andExpect(status().isConflict());
+    }
+
+    @Test
+    void deactivateChangesOnlyThisTenantMembership() throws Exception {
+        UUID other = newTenant("Outro");
+        addMembership(memberId, other, UserRoleEnum.MEMBER);
+
+        setActive(adminToken, memberId, false).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+
+        mockMvc.perform(get("/api/v1/boxes").header("Authorization", "Bearer " + tokenFor(memberId, other, UserRoleEnum.MEMBER)))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/boxes").header("Authorization", "Bearer " + tokenFor(memberId, tenantId, UserRoleEnum.MEMBER)))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void deactivateRevokesRefreshTokensOfThisTenantOnly() throws Exception {
+        UUID other = newTenant("Outro");
+        addMembership(memberId, other, UserRoleEnum.MEMBER);
+        Cookie inOther = loginCookie(MEMBER_EMAIL, MEMBER_PASSWORD, other);
+        Cookie inThis = loginCookie(MEMBER_EMAIL, MEMBER_PASSWORD, tenantId);
+
+        setActive(adminToken, memberId, false).andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(inThis)).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(inOther)).andExpect(status().isOk());
+    }
+
+    @Test
+    void cannotDemoteSelf() throws Exception {
+        setRole(adminToken, adminId, "MEMBER").andExpect(status().isConflict());
+    }
+
+    @Test
+    void setRoleChangesMembershipRole() throws Exception {
+        setRole(adminToken, memberId, "ADMIN").andExpect(status().isOk()).andExpect(jsonPath("$.role").value("ADMIN"));
+
+        assertEquals("ADMIN", jdbc.queryForObject("SELECT role FROM tenant_membership WHERE user_id = ? AND tenant_id = ?",
+            String.class, memberId, tenantId));
+    }
+
+    @Test
+    void resetPasswordOfUserInOtherTenantIs409WithMessage() throws Exception {
+        addMembership(memberId, newTenant("Outro"), UserRoleEnum.MEMBER);
+
+        mockMvc.perform(put("/api/v1/users/" + memberId + "/password")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"senha-trocada-123\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.detail").value(
+                "Este usuário também trabalha para outro provedor; só ele pode trocar a própria senha."));
+    }
+
+    @Test
+    void adminOfOtherTenantGets404ForMember() throws Exception {
+        UUID other = newTenant("Outro");
+        String otherAdmin = tokenFor(newUser("chefe-outro@teste.com", other, UserRoleEnum.ADMIN), other, UserRoleEnum.ADMIN);
+
+        setActive(otherAdmin, memberId, false).andExpect(status().isNotFound());
+        setRole(otherAdmin, memberId, "ADMIN").andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/v1/users/" + memberId + "/password")
+                .header("Authorization", "Bearer " + otherAdmin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"senha-trocada-123\"}"))
+            .andExpect(status().isNotFound());
+    }
+
+    private ResultActions setRole(String token, UUID id, String role) throws Exception {
+        return mockMvc.perform(patch("/api/v1/users/" + id + "/role")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"role\":\"" + role + "\"}"));
+    }
+
+    private Cookie loginCookie(String email, String password, UUID tenant) throws Exception {
+        String setCookie = mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\",\"tenantId\":\"" + tenant + "\"}"))
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getHeader("Set-Cookie");
+        return new Cookie("geofiber_refresh", setCookie.substring("geofiber_refresh=".length(), setCookie.indexOf(';')));
     }
 
     private ResultActions createUser(String token, String email, String password, String role) throws Exception {

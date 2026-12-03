@@ -1,9 +1,12 @@
 package com.geofiber.geofiber_backend.controllers.user;
 
 import com.geofiber.geofiber_backend.dto.user.CreateUserRequest;
+import com.geofiber.geofiber_backend.dto.user.CreateUserResponse;
 import com.geofiber.geofiber_backend.dto.user.ResetPasswordRequest;
 import com.geofiber.geofiber_backend.dto.user.SetActiveRequest;
+import com.geofiber.geofiber_backend.dto.user.SetRoleRequest;
 import com.geofiber.geofiber_backend.dto.user.UserResponse;
+import com.geofiber.geofiber_backend.security.AuthenticatedUser;
 import com.geofiber.geofiber_backend.security.CurrentUserProvider;
 import com.geofiber.geofiber_backend.services.auth.UserService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,11 +27,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.UUID;
 
-/** Gestão de usuários da instância. Só administradores. */
+/** Membros do provedor da sessão. Só administradores do provedor; usuário de outro provedor responde 404. */
 @RestController
 @RequestMapping("/api/v1/users")
 @PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "Usuários", description = "Cadastro, ativação e senha dos usuários da equipe. Só administradores.")
+@Tag(name = "Usuários", description = "Membros do provedor atual: cadastro, situação, papel e senha. Só administradores.")
 public class UserController {
     private final UserService userService;
     private final CurrentUserProvider currentUser;
@@ -39,30 +42,41 @@ public class UserController {
     }
 
     @GetMapping
-    @Operation(summary = "Lista os usuários", description = "Todos os usuários, ativos e inativos, por nome. Sem senha.")
+    @Operation(summary = "Lista os membros", description = "Membros do provedor atual, ativos e inativos, por nome. Sem senha.")
     public List<UserResponse> list() {
-        return userService.list().stream().map(UserResponse::from).toList();
+        return userService.listMembers(currentUser.current().tenantId()).stream().map(UserResponse::from).toList();
     }
 
     @PostMapping
-    @Operation(summary = "Cadastra um usuário", description = "Cria um MEMBER ou outro ADMIN. E-mail precisa ser único.")
-    public ResponseEntity<UserResponse> create(@Valid @RequestBody CreateUserRequest request) {
-        UserResponse body = UserResponse.from(
-            userService.create(request.name(), request.email(), request.password(), request.role()));
+    @Operation(summary = "Cadastra um membro",
+        description = "E-mail novo cria a conta. E-mail que já existe (de outro provedor) só ganha o vínculo, sem mudar "
+            + "nome nem senha (existingUser = true). Já membro deste provedor: 409.")
+    public ResponseEntity<CreateUserResponse> create(@Valid @RequestBody CreateUserRequest request) {
+        CreateUserResponse body = userService.addMember(currentUser.current().tenantId(), request.name(),
+            request.email(), request.password(), request.role());
         return ResponseEntity.status(HttpStatus.CREATED).body(body);
     }
 
     @PatchMapping("/{id}/active")
-    @Operation(summary = "Ativa ou desativa um usuário",
-        description = "Desativar revoga as sessões do usuário. Não é possível desativar a própria conta.")
+    @Operation(summary = "Ativa ou desativa um membro",
+        description = "Muda só o vínculo com este provedor e encerra as sessões dele aqui. Não vale para a própria conta.")
     public UserResponse setActive(@PathVariable UUID id, @Valid @RequestBody SetActiveRequest request) {
-        return UserResponse.from(userService.setActive(currentUser.current().id(), id, request.active()));
+        AuthenticatedUser actor = currentUser.current();
+        return UserResponse.from(userService.setMemberActive(actor.id(), actor.tenantId(), id, request.active()));
+    }
+
+    @PatchMapping("/{id}/role")
+    @Operation(summary = "Muda o papel de um membro", description = "ADMIN ou MEMBER neste provedor. Não vale para a própria conta.")
+    public UserResponse setRole(@PathVariable UUID id, @Valid @RequestBody SetRoleRequest request) {
+        AuthenticatedUser actor = currentUser.current();
+        return UserResponse.from(userService.setMemberRole(actor.id(), actor.tenantId(), id, request.role()));
     }
 
     @PutMapping("/{id}/password")
-    @Operation(summary = "Redefine a senha", description = "Troca a senha e encerra as sessões abertas do usuário.")
+    @Operation(summary = "Redefine a senha",
+        description = "Troca a senha e encerra as sessões. Usuário que também está em outro provedor: 409 (só ele troca).")
     public ResponseEntity<Void> resetPassword(@PathVariable UUID id, @Valid @RequestBody ResetPasswordRequest request) {
-        userService.resetPassword(id, request.password());
+        userService.resetPassword(currentUser.current().tenantId(), id, request.password());
         return ResponseEntity.noContent().build();
     }
 }

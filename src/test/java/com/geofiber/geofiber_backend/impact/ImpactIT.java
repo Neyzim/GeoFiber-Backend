@@ -148,9 +148,11 @@ class ImpactIT extends IntegrationTest {
             n.wiring.linkSplitterInput(ctos[k], splitterId(splitter), inputPort(splitter), fibers[k]);
         }
         jdbc.update("""
-            INSERT INTO customer (id, name, contract_code, geom, status, service_port_id)
-            SELECT gen_random_uuid(), 'Cliente ' || rn, 'C-' || rn, ST_SetSRID(ST_MakePoint(-46.6, -23.5), 4326), 'ACTIVE', id
-            FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM service_port WHERE splitter_port_id IS NOT NULL) sp
+            INSERT INTO customer (id, name, contract_code, geom, status, service_port_id, tenant_id)
+            SELECT gen_random_uuid(), 'Cliente ' || rn, 'C-' || rn, ST_SetSRID(ST_MakePoint(-46.6, -23.5), 4326), 'ACTIVE', id,
+                   tenant_id
+            FROM (SELECT id, tenant_id, row_number() OVER (ORDER BY id) AS rn FROM service_port
+                  WHERE splitter_port_id IS NOT NULL) sp
             WHERE rn <= 2001
             """);
 

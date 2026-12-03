@@ -37,10 +37,10 @@ class OwnershipWriteIT extends IntegrationTest {
 
     @BeforeEach
     void twoMembers() {
-        UUID owner = userService.create("Dona", "dona@teste.com", "senha-dona-123", UserRoleEnum.MEMBER).getId();
-        UUID other = userService.create("Outra", "outra@teste.com", "senha-outra-123", UserRoleEnum.MEMBER).getId();
-        ownerToken = jwtService.issue(owner, UserRoleEnum.MEMBER);
-        otherToken = jwtService.issue(other, UserRoleEnum.MEMBER);
+        UUID owner = newUser("Dona", "dona@teste.com", "senha-dona-123", tenantId, UserRoleEnum.MEMBER);
+        UUID other = newUser("Outra", "outra@teste.com", "senha-outra-123", tenantId, UserRoleEnum.MEMBER);
+        ownerToken = tokenFor(owner, tenantId, UserRoleEnum.MEMBER);
+        otherToken = tokenFor(other, tenantId, UserRoleEnum.MEMBER);
     }
 
     @Test

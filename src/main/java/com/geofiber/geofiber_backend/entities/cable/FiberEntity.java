@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.cable;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.enums.OpticalColorEnum;
 import com.geofiber.geofiber_backend.enums.FiberStatusEnum;
 import jakarta.persistence.Column;
@@ -28,7 +30,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class FiberEntity {
+public class FiberEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

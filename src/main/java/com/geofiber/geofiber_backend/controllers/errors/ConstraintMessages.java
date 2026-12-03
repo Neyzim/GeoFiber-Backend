@@ -16,7 +16,7 @@ public final class ConstraintMessages {
         Map.entry("uq_cable_attachment_box", "Element is already attached to this cable"),
         Map.entry("uq_cable_attachment_olt", "Element is already attached to this cable"),
         Map.entry("uq_service_port_box_number", "A service port with this number already exists in the box"),
-        Map.entry("customer_contract_code_key", "A customer with this contract code already exists")
+        Map.entry("uq_customer_tenant_contract", "A customer with this contract code already exists")
     );
 
     private ConstraintMessages() {

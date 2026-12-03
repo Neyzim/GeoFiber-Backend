@@ -11,7 +11,6 @@ import java.util.UUID;
 public interface AppUserRepository extends JpaRepository<AppUserEntity, UUID> {
     Optional<AppUserEntity> findByEmailIgnoreCase(String email);
 
-    Optional<AppUserEntity> findFirstByRoleOrderByCreatedAtAsc(UserRoleEnum role);
 
     List<AppUserEntity> findAllByOrderByNameAsc();
 }

@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.splice;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.entities.box.BoxAssetEntity;
 import com.geofiber.geofiber_backend.entities.cable.FiberEntity;
 import com.geofiber.geofiber_backend.entities.connection.OpticalConnectionEntity;
@@ -30,7 +32,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class SpliceEntity {
+public class SpliceEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

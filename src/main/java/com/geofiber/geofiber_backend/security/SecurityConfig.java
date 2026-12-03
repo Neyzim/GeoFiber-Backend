@@ -1,5 +1,8 @@
 package com.geofiber.geofiber_backend.security;
 
+import com.geofiber.geofiber_backend.repositories.tenant.TenantMembershipRepository;
+import com.geofiber.geofiber_backend.repositories.user.AppUserRepository;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -27,7 +30,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonAuthErrors errors, JwtService jwtService)
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonAuthErrors errors, JwtService jwtService,
+                                            TenantMembershipRepository memberships, AppUserRepository users)
             throws Exception {
         return http
             .cors(Customizer.withDefaults())
@@ -35,11 +39,14 @@ public class SecurityConfig {
             .httpBasic(basic -> basic.disable())
             .formLogin(form -> form.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .addFilterBefore(new JwtAuthenticationFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new JwtAuthenticationFilter(jwtService, memberships, users), UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error").permitAll()
-                .anyRequest().authenticated())
+                // Dono da plataforma: gestão de provedores. O token só de plataforma não alcança a rede.
+                .requestMatchers("/api/v1/platform/**").hasRole("PLATFORM")
+                .requestMatchers("/api/v1/auth/me").authenticated()
+                .anyRequest().hasAnyRole("ADMIN", "MEMBER"))
             .exceptionHandling(handling -> handling
                 .authenticationEntryPoint(errors::unauthorized)
                 .accessDeniedHandler(errors::forbidden))

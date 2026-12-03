@@ -13,12 +13,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class AuthIT extends IntegrationTest {
@@ -37,7 +40,7 @@ class AuthIT extends IntegrationTest {
 
     @BeforeEach
     void createMember() {
-        userService.create("Membro", EMAIL, PASSWORD, UserRoleEnum.MEMBER);
+        newUser("Membro", EMAIL, PASSWORD, tenantId, UserRoleEnum.MEMBER);
     }
 
     @Test
@@ -79,7 +82,7 @@ class AuthIT extends IntegrationTest {
         assertEquals("900", blocked.getResponse().getHeader("Retry-After"));
         assertEquals("Muitas tentativas de entrar. Espere 15 minutos e tente de novo.",
             JsonPath.read(blocked.getResponse().getContentAsString(), "$.detail"));
-        userService.create("Outra", "outra@teste.com", PASSWORD, UserRoleEnum.MEMBER);
+        newUser("Outra", "outra@teste.com", PASSWORD, tenantId, UserRoleEnum.MEMBER);
         login("outra@teste.com", PASSWORD).andExpect(status().isOk());
     }
 
@@ -131,6 +134,97 @@ class AuthIT extends IntegrationTest {
 
         mockMvc.perform(get("/api/v1/boxes").header("Authorization", "Bearer " + token))
             .andExpect(status().isOk());
+    }
+
+    @Test
+    void loginWithoutTenantUsesLastUsedTenant() throws Exception {
+        UUID member = memberId();
+        UUID zeta = newTenant("Zeta");
+        addMembership(member, zeta, UserRoleEnum.ADMIN);
+        jdbc.update("UPDATE app_user SET last_tenant_id = ? WHERE id = ?", zeta, member);
+
+        assertEquals(zeta.toString(), claim(login(EMAIL, PASSWORD).andExpect(status().isOk()), "tid"));
+    }
+
+    @Test
+    void loginWithoutLastTenantPicksFirstByName() throws Exception {
+        UUID member = memberId();
+        UUID alfa = newTenant("Alfa");
+        addMembership(member, alfa, UserRoleEnum.MEMBER);
+
+        // "Alfa" vem antes de "Provedor de teste".
+        assertEquals(alfa.toString(), claim(login(EMAIL, PASSWORD).andExpect(status().isOk()), "tid"));
+    }
+
+    @Test
+    void loginWithExplicitTenantWithoutMembershipIs401() throws Exception {
+        UUID other = newTenant("Sem vínculo");
+
+        mockMvc.perform(json(post(LOGIN), "{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD
+                + "\",\"tenantId\":\"" + other + "\"}"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void loginWithExplicitTenantChoosesIt() throws Exception {
+        UUID beta = newTenant("Beta");
+        addMembership(memberId(), beta, UserRoleEnum.MEMBER);
+
+        String body = "{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\",\"tenantId\":\"" + beta + "\"}";
+        assertEquals(beta.toString(), claim(mockMvc.perform(json(post(LOGIN), body)).andExpect(status().isOk()), "tid"));
+        assertEquals(beta, jdbc.queryForObject("SELECT last_tenant_id FROM app_user WHERE email = ?", UUID.class, EMAIL));
+    }
+
+    @Test
+    void loginWithoutAnyActiveMembershipIs403WithMessage() throws Exception {
+        jdbc.update("UPDATE tenant_membership SET active = false WHERE user_id = ?", memberId());
+
+        String body = login(EMAIL, PASSWORD).andExpect(status().isForbidden())
+            .andReturn().getResponse().getContentAsString();
+
+        assertEquals("Seu usuário não está em nenhum provedor ativo.", JsonPath.read(body, "$.detail"));
+    }
+
+    @Test
+    void platformAdminWithoutMembershipGetsPlatformToken() throws Exception {
+        UUID member = memberId();
+        jdbc.update("UPDATE tenant_membership SET active = false WHERE user_id = ?", member);
+        jdbc.update("UPDATE app_user SET platform_admin = true WHERE id = ?", member);
+
+        String token = JsonPath.read(login(EMAIL, PASSWORD).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString(), "$.accessToken");
+
+        mockMvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.platformAdmin").value(true))
+            .andExpect(jsonPath("$.tenant").doesNotExist());
+    }
+
+    @Test
+    void refreshKeepsTenantAndRechecksMembership() throws Exception {
+        String raw = refreshCookie(login(EMAIL, PASSWORD).andReturn());
+        MvcResult renewed = refresh(raw).andExpect(status().isOk()).andReturn();
+        assertEquals(tenantId.toString(), claim(renewed, "tid"));
+
+        jdbc.update("UPDATE tenant_membership SET active = false WHERE user_id = ?", memberId());
+
+        refresh(refreshCookie(renewed)).andExpect(status().isUnauthorized());
+    }
+
+    private UUID memberId() {
+        return jdbc.queryForObject("SELECT id FROM app_user WHERE email = ?", UUID.class, EMAIL);
+    }
+
+    private String claim(org.springframework.test.web.servlet.ResultActions result, String name) throws Exception {
+        return claim(result.andReturn(), name);
+    }
+
+    /** Lê uma claim do access token sem validar a assinatura (o teste só confere o conteúdo). */
+    private static String claim(MvcResult result, String name) throws Exception {
+        String token = JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+        String payload = new String(java.util.Base64.getUrlDecoder().decode(token.split("\\.")[1]),
+            java.nio.charset.StandardCharsets.UTF_8);
+        return JsonPath.read(payload, "$." + name);
     }
 
     private org.springframework.test.web.servlet.ResultActions login(String email, String password) throws Exception {

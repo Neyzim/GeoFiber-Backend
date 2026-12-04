@@ -37,8 +37,8 @@ class CreatorStampIT extends IntegrationTest {
 
     @BeforeEach
     void member() {
-        memberId = userService.create("Membro", "membro@teste.com", "senha-membro-123", UserRoleEnum.MEMBER).getId();
-        token = jwtService.issue(memberId, UserRoleEnum.MEMBER);
+        memberId = newUser("Membro", "membro@teste.com", "senha-membro-123", tenantId, UserRoleEnum.MEMBER);
+        token = tokenFor(memberId, tenantId, UserRoleEnum.MEMBER);
     }
 
     @Test

@@ -1,5 +1,10 @@
 package com.geofiber.geofiber_backend.controllers.auth;
 
+import com.geofiber.geofiber_backend.dto.auth.MeResponse;
+import com.geofiber.geofiber_backend.dto.auth.SwitchTenantRequest;
+import com.geofiber.geofiber_backend.security.CurrentUserProvider;
+import org.springframework.web.bind.annotation.GetMapping;
+
 import com.geofiber.geofiber_backend.dto.auth.LoginRequest;
 import com.geofiber.geofiber_backend.dto.auth.TokenResponse;
 import com.geofiber.geofiber_backend.security.LoginAttemptLimiter;
@@ -32,10 +37,28 @@ public class AuthController {
 
     private final AuthService authService;
     private final LoginAttemptLimiter limiter;
+    private final CurrentUserProvider currentUser;
 
-    public AuthController(AuthService authService, LoginAttemptLimiter limiter) {
+    public AuthController(AuthService authService, LoginAttemptLimiter limiter, CurrentUserProvider currentUser) {
         this.authService = authService;
         this.limiter = limiter;
+        this.currentUser = currentUser;
+    }
+
+    @PostMapping("/switch-tenant")
+    @Operation(summary = "Troca de provedor sem sair",
+        description = "Exige vínculo ativo com o provedor de destino (senão 404). Revoga o refresh token do cookie "
+            + "e devolve um par novo no outro provedor.")
+    public ResponseEntity<TokenResponse> switchTenant(@Valid @RequestBody SwitchTenantRequest request,
+            @CookieValue(name = COOKIE, required = false) String refreshToken) {
+        return withCookie(authService.switchTenant(currentUser.current().id(), refreshToken, request.tenantId()));
+    }
+
+    @GetMapping("/me")
+    @Operation(summary = "Sessão atual",
+        description = "Usuário, se é dono da plataforma, provedor da sessão (com o papel nele) e provedores a que tem acesso.")
+    public MeResponse me() {
+        return authService.me(currentUser.current());
     }
 
     @PostMapping("/login")
@@ -50,7 +73,7 @@ public class AuthController {
         }
         AuthTokens tokens;
         try {
-            tokens = authService.login(request.email(), request.password());
+            tokens = authService.login(request.email(), request.password(), request.tenantId());
         } catch (ResponseStatusException exception) {
             if (exception.getStatusCode() == HttpStatus.UNAUTHORIZED) {
                 limiter.recordFailure(key);

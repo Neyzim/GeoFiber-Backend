@@ -35,12 +35,16 @@ public class AppUserEntity {
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
-    private UserRoleEnum role;
-
     @Column(nullable = false)
     private boolean active = true;
+
+    /** Dono da plataforma: cria e desativa provedores. Não dá acesso à rede de nenhum provedor. */
+    @Column(name = "platform_admin", nullable = false)
+    private boolean platformAdmin;
+
+    /** Provedor usado por último, escolhido no próximo login. */
+    @Column(name = "last_tenant_id")
+    private UUID lastTenantId;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();

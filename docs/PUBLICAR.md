@@ -59,6 +59,18 @@ Modelo pronto: `deploy/backend.env.example` → copie para `/etc/geofiber/backen
 
   A extensão PostGIS é criada pela migração V1; se o usuário da aplicação não puder criá-la, rode
   `CREATE EXTENSION IF NOT EXISTS postgis;` uma vez como superusuário antes da primeira subida.
+- **Isolamento entre provedores (V12):** a migração cria o papel `geofiber_tenant` (sem login, não pula
+  Row Level Security) e o concede ao usuário da aplicação; a cada transação a aplicação entra nesse papel.
+  Para isso o usuário da aplicação precisa de `CREATEROLE` **na primeira subida com a V12**. Se não quiser
+  dar essa permissão, crie o papel antes, como superusuário:
+
+  ```sql
+  CREATE ROLE geofiber_tenant NOLOGIN NOBYPASSRLS;
+  GRANT geofiber_tenant TO geofiber_app;
+  ```
+
+  Conferir depois de subir: `SELECT relname, relforcerowsecurity FROM pg_class WHERE relname = 'network_box';`
+  deve mostrar `t`.
 - O Flyway aplica as migrações ao subir (`ddl-auto=validate`). Faça backup antes de publicar uma
   versão com migração nova.
 - Backup diário: `pg_dump -Fc geofiber > geofiber-AAAA-MM-DD.dump`, guardado fora do servidor.

@@ -20,13 +20,25 @@ produção, deixe a variável sem valor: as duas rotas devolvem `404`.
 Todas as rotas, exceto `/api/v1/auth/login`, `/refresh`, `/logout` e a documentação, exigem o
 header `Authorization: Bearer <accessToken>`.
 
-1. `POST /api/v1/auth/login` com `{"email", "password"}` → `200` com `{"accessToken", "expiresIn"}`
-   (segundos) e o cookie `geofiber_refresh`. Credenciais erradas → `401`. Depois de 5 erros em
-   15 minutos para o mesmo e-mail e origem → `429` com `Retry-After` (segundos) por 15 minutos.
+**Provedores.** Cada provedor de internet tem a própria rede, e uma pessoa pode trabalhar para
+vários. O access token vale para **um** provedor: tudo o que a API lê e grava é desse provedor.
+Elemento de outro provedor responde `404`.
+
+1. `POST /api/v1/auth/login` com `{"email", "password"}` (opcional `"tenantId"`) → `200` com
+   `{"accessToken", "expiresIn"}` (segundos) e o cookie `geofiber_refresh`. Sem `tenantId`, entra no
+   último provedor usado (ou no primeiro por nome). Credenciais erradas, ou `tenantId` de um provedor
+   que não é dela → `401`. Sem nenhum provedor ativo → `403`. Depois de 5 erros em 15 minutos para o
+   mesmo e-mail e origem → `429` com `Retry-After` (segundos) por 15 minutos.
 2. Use o `accessToken` no header. Ele vale 15 minutos.
 3. `POST /api/v1/auth/refresh` (sem corpo; o navegador envia o cookie) → `200` com um novo
    `accessToken` e um cookie novo. O refresh antigo deixa de valer. Sem cookie válido → `401`.
 4. `POST /api/v1/auth/logout` → `204` e o cookie é expirado.
+5. `GET /api/v1/auth/me` → `200` com `{"id", "name", "email", "platformAdmin", "tenant", "tenants"}`.
+   `tenant` é o provedor atual (`null` para o dono da plataforma sem provedor) e `tenants` a lista dos
+   provedores da pessoa; cada um `{"id", "name", "kind" (STANDARD|SANDBOX), "role", "expiresAt"}`.
+6. `POST /api/v1/auth/switch-tenant` com `{"tenantId"}` (e o cookie) → `200` como o login, já no outro
+   provedor; o refresh antigo deixa de valer. Provedor que não é dela → `404`. Depois de trocar,
+   recarregue tudo: os dados em memória eram do provedor anterior.
 
 **Para o frontend:** use `credentials: 'include'` nas chamadas (o cookie é `HttpOnly`, o JavaScript
 não o lê). A origem do front precisa estar em `CORS_ALLOWED_ORIGINS`. O cookie é `Secure`, então
@@ -35,11 +47,39 @@ o navegador só o aceita por HTTPS (ou em `localhost`).
 Respostas: `401` (sem token, credenciais inválidas ou sessão expirada) e `403` (usuário sem
 permissão, ou que não é o dono do elemento).
 
-**Usuários (só `ADMIN`):**
-- `GET /api/v1/users` → `200` com a lista de usuários (ativos e inativos), por nome. Sem senha.
-- `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN` ou `MEMBER`) → `201`.
-- `PATCH /api/v1/users/{id}/active` com `{"active": false}` → desativa e revoga as sessões.
-- `PUT /api/v1/users/{id}/password` com `{"password"}` → redefine e revoga as sessões.
+**Usuários do provedor (só `ADMIN` do provedor atual):**
+- `GET /api/v1/users` → `200` com os membros deste provedor (ativos e inativos), por nome. Sem senha.
+  `role` e `active` são do vínculo com este provedor.
+- `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN` ou `MEMBER`) → `201` com
+  `{"user", "existingUser"}`. Se o e-mail já tem conta (em outro provedor), só ganha o vínculo: nome e
+  senha não mudam e `existingUser` é `true`. Já membro → `409`. Numa demonstração, e-mail existente → `409`.
+- `PATCH /api/v1/users/{id}/active` com `{"active": false}` → desativa o vínculo; o acesso a este
+  provedor cai na próxima requisição. Não vale para a própria conta (`409`).
+- `PATCH /api/v1/users/{id}/role` com `{"role"}` → muda o papel neste provedor. Não vale para a própria
+  conta (`409`).
+- `PUT /api/v1/users/{id}/password` com `{"password"}` → redefine e revoga as sessões. Quem também está
+  em outro provedor → `409` (só a pessoa troca a própria senha).
+- Usuário de outro provedor → `404`.
+
+**Plataforma (só o dono da plataforma, `platformAdmin`):**
+- `GET /api/v1/platform/tenants` → provedores por nome:
+  `{"id", "name", "kind", "active", "createdAt", "memberCount", "elementCount"}`. Sem dados da rede.
+- `POST /api/v1/platform/tenants` com `{"name", "admin": {"name", "email", "password"}}` → `201`. E-mail
+  que já tem conta só ganha o vínculo.
+- `GET /api/v1/platform/tenants/{id}` → o mesmo resumo de um provedor (`404` se não existe).
+- **Equipe de um provedor** `/api/v1/platform/tenants/{id}/members`, com as mesmas regras e respostas de
+  `/users`: `GET` (membros), `POST` (`{"name","email","password","role"}` → `201` `{"user","existingUser"}`),
+  `PATCH /{userId}/active` (desativar = remover do provedor), `PATCH /{userId}/role`, `PUT /{userId}/password`
+  (`409` se a pessoa está em outro provedor). Provedor inexistente → `404`.
+- **Pessoas** `/api/v1/platform/users`: `GET` → contas por nome
+  `{"id","name","email","active","platformAdmin","memberships":[{"tenantId","tenantName","tenantKind","role","active"}]}`;
+  `PATCH /{id}` com `{"active"}` bloqueia/desbloqueia a conta inteira (bloqueada não entra em nenhum
+  provedor, sessões caem na hora; a própria conta → `409`); `PUT /{id}/password` com `{"password"}` → `204`
+  troca a senha de qualquer conta e encerra as sessões. Conta inexistente → `404`.
+- `PATCH /api/v1/platform/tenants/{id}` com `{"name"}` e/ou `{"active"}` → `200`. Desativado, os membros
+  perdem o acesso na hora.
+- O dono da plataforma sem provedor não lê a rede (`403`); para documentar uma rede, ele precisa ser
+  membro de um provedor.
 
 **Dono:** cada caixa, cabo, OLT e cliente tem um criador. Só ele altera ou apaga o elemento e
 os filhos dele; outros usuários leem normalmente. Ligações entre fibras podem ser mudadas por

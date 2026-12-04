@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.cable;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.entities.box.BoxAssetEntity;
 import com.geofiber.geofiber_backend.entities.olt.OltAssetEntity;
 import com.geofiber.geofiber_backend.enums.cable.CableAttachmentRoleEnum;
@@ -26,7 +28,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class CableAttachmentEntity {
+public class CableAttachmentEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

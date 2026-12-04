@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.termination;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.entities.cable.FiberEntity;
 import com.geofiber.geofiber_backend.entities.olt.OltPortEntity;
 import com.geofiber.geofiber_backend.entities.serviceport.ServicePortEntity;
@@ -32,7 +34,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class FiberTerminationEntity {
+public class FiberTerminationEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

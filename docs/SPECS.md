@@ -209,8 +209,10 @@ cabo e as portas de atendimento geradas por um splitter excluído.
     (`ConstraintMessages`) ou genérica.
   - 500 para erro inesperado, sem expor detalhes internos.
   - O `detail` é em inglês; mensagens de validação seguem `Accept-Language`.
-- **RT-03 Persistência:** schema evolui só por migrações Flyway (V1–V7); migrações aplicadas nunca
-  são editadas. Hibernate em `ddl-auto=validate`; `open-in-view=false`.
+- **RT-03 Persistência:** schema evolui só por migrações Flyway (V1–V12); migrações aplicadas nunca
+  são editadas. Hibernate em `ddl-auto=validate`; `open-in-view=false`. Migração que altera tabela com
+  dados não faz `UPDATE` seguido de `ALTER TABLE` em `fiber`/`fiber_termination` (os triggers adiados
+  ficam pendentes e o `ALTER` falha); `TenantMigrationUpgradeIT` migra um banco V10 com rede até a atual.
 - **RT-04 Integridade no banco** (além do serviço): unicidades de numeração, CHECKs de enums e de
   "uma única porta por ponta", trigger diferido de duas pontas por fibra, trigger de fonte única
   da porta de atendimento, `termination_a_id < termination_b_id` em `optical_connection`.
@@ -281,6 +283,42 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   porta. Leitura é aberta a qualquer usuário autenticado. Administrador não ganha permissão sobre
   elementos de outras pessoas. Elementos existentes antes da migração ficam com o primeiro
   administrador. O importador de rede exige dono para mover ou remodelar elementos já existentes.
+- **RT-16 Vários provedores (multi-tenant)**: cada provedor (`tenant`) tem a própria rede; as 16
+  tabelas de rede têm `tenant_id`. Um usuário pode estar em vários provedores (`tenant_membership`, com
+  papel ADMIN/MEMBER e situação **por provedor**). O token leva `tid` (provedor), `role` (papel nele) e
+  `pa` (dono da plataforma). Isolamento em duas barreiras:
+  1. Hibernate `@TenantId` (`TenantOwnedEntity`): toda consulta JPA filtra e todo insert grava o
+     provedor do `TenantContext` (preenchido pelo filtro JWT).
+  2. Row Level Security no PostgreSQL (V12): `TenantAwareTransactionManager` roda
+     `set_config('app.tenant_id', …, true)` e `SET LOCAL ROLE geofiber_tenant` no início de cada
+     transação (local à transação, compatível com o pooler de sessão). Política
+     `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`, com `FORCE`; sem provedor
+     na transação, nada aparece. SQL nativo também é filtrado.
+  - O filtro confere a cada requisição: usuário ativo, vínculo ativo, provedor ativo, demonstração não
+    vencida e papel igual ao do token (mudar o papel invalida o token antigo). Senão, `401`.
+  - Recurso de outro provedor responde `404` (nunca `403`), também ao ligar ids de outro provedor.
+  - Login sem `tenantId` entra no último provedor usado; sem ele, no primeiro por nome. Usuário sem
+    provedor ativo: `403`. `POST /auth/switch-tenant` troca de provedor (novo access + refresh; o
+    refresh antigo é revogado). `GET /auth/me` devolve a pessoa, o provedor atual e os provedores dela.
+  - O código de contrato do cliente é único **por provedor** (`uq_customer_tenant_contract`).
+  - Os dados existentes antes da V11 foram para o provedor inicial "Provedor principal"
+    (`7e9a4c1e-0d6b-4c7f-9a51-3f2a1b000001`); `ADMIN_EMAIL` vira dono da plataforma.
+- **RT-17 Usuários do provedor e dono da plataforma**:
+  - `/users` lista e altera só os vínculos do provedor atual. Cadastrar e-mail que já existe (em outro
+    provedor) só cria o vínculo, sem mudar nome nem senha (`existingUser: true`); já membro → `409`;
+    numa demonstração (SANDBOX) → `409`.
+  - Desativar e mudar o papel valem só para o vínculo deste provedor; não valem para a própria conta
+    (`409`). O acesso cai na hora porque o filtro e o refresh conferem o vínculo; os refresh tokens não
+    são revogados (reapresentar um revogado derrubaria as sessões da pessoa nos outros provedores).
+  - Redefinir a senha de quem também está em outro provedor: `409 "Este usuário também trabalha para
+    outro provedor; só ele pode trocar a própria senha."`.
+  - `/platform/tenants` (só `ROLE_PLATFORM`, conferido no banco a cada requisição): lista com contagem
+    de membros e de elementos (OLTs + caixas + cabos + clientes), cria provedor com o primeiro
+    administrador, resumo de um provedor, renomeia, ativa e desativa. `/platform/tenants/{id}/members`: a
+    equipe de qualquer provedor com as regras de `/users` (`PlatformMemberController`; desativar = remover).
+    `/platform/users`: todas as contas com os vínculos (duas consultas), bloquear/desbloquear a conta
+    inteira (`app_user.active`, revoga as sessões; a própria → 409) e trocar a senha de qualquer conta. O dono da plataforma **não** lê a rede dos provedores
+    (token sem `tid` não passa de `/auth/me` e `/platform/**`).
 
 ---
 
@@ -294,8 +332,8 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 - Numeração "maior + 1" e o trigger de fonte única não são protegidos contra requisições
   simultâneas (conflitos de numeração viram 409 pelas constraints).
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.
-- Sem limite de tentativas no login. O access token não é revogado ao desativar um usuário
-  (vale até 15 min).
+- Um usuário em vários provedores tem uma só senha; só ele a troca (ainda não há "trocar a própria
+  senha" nem "esqueci a senha").
 
 ## 6. Referências
 

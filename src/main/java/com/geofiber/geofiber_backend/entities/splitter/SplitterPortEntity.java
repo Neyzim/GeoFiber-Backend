@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.splitter;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.enums.PortDirectionEnum;
 import com.geofiber.geofiber_backend.enums.PortStatusEnum;
 import jakarta.persistence.Column;
@@ -32,7 +34,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class SplitterPortEntity {
+public class SplitterPortEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

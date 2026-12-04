@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.network;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.enums.InfrastructureStatusEnum;
 import jakarta.persistence.Column;
 import jakarta.persistence.EnumType;
@@ -19,7 +21,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public abstract class NetworkAssetEntity {
+public abstract class NetworkAssetEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

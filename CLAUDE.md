@@ -7,7 +7,7 @@ Backend de um mapeador de redes FTTH (open source): Java 17, Spring Boot 4.1.2 /
 ## Regras do usuário
 
 - **Nunca commitar sem o usuário pedir.** Ele decide quando e o quê commitar.
-- Branch de trabalho atual: `feature/basic_entities`; base de PR: `master`.
+- Branch de trabalho atual: `feature/multi-tenant` (a partir de `develop`); base de PR: `develop`.
 
 ## Comandos
 
@@ -48,6 +48,11 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
 - **Conexões ópticas** (`OpticalConnection`) unem duas terminações: fusão (emenda numa bandeja) ou conector.
 - **Porta de atendimento** (CTO) tem uma única fonte óptica: uma saída de splitter **ou** uma fibra. Cliente se liga à porta de atendimento.
 - **Status de porta** é calculado por `services/common/PortStatusResolver`: FAULTY prevalece sobre OCCUPIED.
+- **Vários provedores** (SPECS RT-16/17): tabelas de rede estendem `entities/tenant/TenantOwnedEntity`
+  (`@TenantId`); o filtro JWT põe o provedor em `security/TenantContext`; `config/TenantAwareTransactionManager`
+  liga o Row Level Security (V12, papel `geofiber_tenant`) em cada transação. Entidade nova de rede: estender
+  `TenantOwnedEntity` e, na migração, `tenant_id` + política `tenant_isolation` (ver V11/V12). Trabalho
+  fora de requisição (runner, job) usa `TenantContext.runAs(...)`. Recurso de outro provedor é `404`.
 - **Cliente** tem status ACTIVE/BLOCKED/CANCELLED; cancelar libera a porta (exceto se FAULTY). Mudanças de status/porta são gravadas em `customer_status_history`; DELETE é só para cadastro feito por engano.
 - `readmodel/` contém leituras agregadas para o frontend (cabos de uma caixa/OLT, fibras com ligação de cada ponta, visão geral da caixa) e `POST /cables/{id}/structure` (cria tubos + fibras em uma transação, cores ABNT).
 
@@ -59,5 +64,7 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
 ## Testes
 
 - Testes de integração (`*IT`) estendem `support/IntegrationTest`: PostGIS real (`postgis/postgis:18-3.7`) via Testcontainers, MockMvc, e **TRUNCATE de todas as tabelas após cada teste**.
+- `IntegrationTest` já cria o provedor de teste (`tenantId`) e um admin; `newTenant`, `newUser`,
+  `addMembership`, `tokenFor` e `fixturesFor` montam outro provedor. Isolamento em `tenant/*IT`.
 - `support/NetworkFixtures` monta a rede pela própria API (caixas, cabos, fibras, splitters...) — reutilize-o em vez de inserir dados direto.
 - Testes unitários puros ficam em `services/...` (ex.: `PortStatusResolverTest`).

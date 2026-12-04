@@ -41,11 +41,19 @@ public class JwtService {
         this.clock = clock;
     }
 
-    public String issue(UUID userId, UserRoleEnum role) {
+    /**
+     * Token com usuário ({@code sub}), provedor ({@code tid}), papel no provedor ({@code role}) e dono
+     * da plataforma ({@code pa}). Provedor e papel ficam de fora no token só de plataforma.
+     */
+    public String issue(UUID userId, UUID tenantId, UserRoleEnum role, boolean platformAdmin) {
         Instant now = clock.instant();
-        return Jwts.builder()
+        var builder = Jwts.builder()
             .subject(userId.toString())
-            .claim("role", role.name())
+            .claim("pa", platformAdmin);
+        if (tenantId != null && role != null) {
+            builder.claim("tid", tenantId.toString()).claim("role", role.name());
+        }
+        return builder
             .issuedAt(Date.from(now))
             .expiration(Date.from(now.plus(ACCESS_TTL)))
             .signWith(key)
@@ -61,9 +69,13 @@ public class JwtService {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+            String tenant = claims.get("tid", String.class);
+            String role = claims.get("role", String.class);
             return Optional.of(new AuthenticatedUser(
                 UUID.fromString(claims.getSubject()),
-                UserRoleEnum.valueOf(claims.get("role", String.class))));
+                tenant == null ? null : UUID.fromString(tenant),
+                role == null ? null : UserRoleEnum.valueOf(role),
+                Boolean.TRUE.equals(claims.get("pa", Boolean.class))));
         } catch (JwtException | IllegalArgumentException exception) {
             return Optional.empty();
         }

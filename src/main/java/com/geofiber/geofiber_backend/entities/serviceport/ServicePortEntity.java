@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.serviceport;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.entities.box.BoxAssetEntity;
 import com.geofiber.geofiber_backend.entities.splitter.SplitterPortEntity;
 import com.geofiber.geofiber_backend.enums.PortStatusEnum;
@@ -34,7 +36,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class ServicePortEntity {
+public class ServicePortEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

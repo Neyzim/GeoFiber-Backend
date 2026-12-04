@@ -60,6 +60,21 @@ extensão. O usuário `postgres` do Supabase pode criar papéis, então a V12 cr
 
    Já vêm do `render.yaml`: `DB_POOL_SIZE=5` (o pooler do Supabase limita conexões),
    `SERVER_FORWARD_HEADERS_STRATEGY=native`, `ADMIN_NAME`. **Não** crie `API_DOCS_ENABLED`.
+   Para o portfólio, crie `DEMO_ENABLED=true` (liga o "Experimentar sem cadastro": sandbox de 24 h, 5 por
+   endereço por hora, 50 ativos; limpeza a cada hora). O limite por endereço é em memória e por instância
+   (o plano free tem uma só).
+
+   > **⚠ Confira antes de ligar `DEMO_ENABLED`: o endereço do visitante atrás da Netlify.**
+   > O pedido passa por dois proxies (Netlify → Render). O `SERVER_FORWARD_HEADERS_STRATEGY=native` só
+   > troca o endereço pelo do `X-Forwarded-For` quando o proxy anterior é considerado interno; o da Netlify
+   > pode não ser. Aí `getRemoteAddr()` devolve o endereço da Netlify, e o limite por endereço (demonstração:
+   > 5 por hora; login: 5 erros em 15 min) passa a valer para **todos os visitantes juntos** — a 6ª
+   > demonstração do site inteiro na hora já responde `429`.
+   > **O que fazer:** com o backend no ar, registre (log temporário) o `request.getRemoteAddr()` de um pedido
+   > feito pelo site e compare com o seu IP. Se vier o da Netlify, configure
+   > `server.tomcat.remoteip.internal-proxies` (variável `SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES`) para
+   > aceitar os proxies da Netlify, ou leia o cabeçalho de IP do cliente que a Netlify envia
+   > (`x-nf-client-connection-ip`). Só então crie `DEMO_ENABLED=true`.
 4. Acompanhe os **Logs** da primeira subida: migrações do Flyway, administrador criado e
    `Started GeofiberBackendApplication`.
 5. Depois de entrar uma vez, **apague `ADMIN_PASSWORD`** das variáveis.
@@ -100,7 +115,8 @@ Se o nome `geofiber-backend` estiver ocupado, o Render dá outro endereço `*.on
   ```
 
 - **Limite de login** (5 erros em 15 min por e-mail + origem): atrás de dois proxies (Netlify → Render),
-  a origem vista pode ser a da Netlify. Para testes, a contagem por e-mail basta.
+  a origem vista pode ser a da Netlify. Para testes, a contagem por e-mail basta. Veja o aviso da seção 3
+  antes de ligar a demonstração, que usa o mesmo endereço.
 - O endereço `*.onrender.com` responde direto da internet, sem passar pela Netlify. Swagger fica
   desligado e toda a API exige login, mas não há o filtro do nginx do `PUBLICAR.md`.
 - O banco do Supabase aceita conexões da internet (protegido por senha e SSL), ao contrário do

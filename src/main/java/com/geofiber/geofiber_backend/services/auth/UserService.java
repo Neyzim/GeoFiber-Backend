@@ -57,10 +57,14 @@ public class UserService {
         this.jdbc = jdbc;
     }
 
+    static final String DEMO_ACCOUNT = "Este e-mail é de uma conta de demonstração. Use outro e-mail.";
+
     /**
      * Cadastra um membro no provedor. E-mail novo: cria o usuário. E-mail que já existe (de outro
      * provedor): só cria o vínculo, sem mudar nome nem senha. Em provedor de demonstração, e-mail
-     * existente é recusado, para não pendurar uma conta real num sandbox.
+     * existente é recusado, para não pendurar uma conta real num sandbox. Em provedor de verdade,
+     * conta que só existe em demonstrações também é recusada: a senha dela foi escolhida por um
+     * visitante anônimo, que tomaria a conta quando o provedor a vinculasse.
      */
     public CreateUserResponse addMember(UUID tenantId, String name, String email, String rawPassword,
                                         UserRoleEnum role) {
@@ -76,6 +80,9 @@ public class UserService {
         }
         if (tenant.getKind() == TenantKindEnum.SANDBOX) {
             throw conflict("Na demonstração só dá para cadastrar e-mails novos.");
+        }
+        if (!user.isPlatformAdmin() && memberships.countByUserIdAndTenantKind(user.getId(), TenantKindEnum.STANDARD) == 0) {
+            throw conflict(DEMO_ACCOUNT);
         }
         return new CreateUserResponse(UserResponse.from(addMembership(user, tenant, role)), true);
     }

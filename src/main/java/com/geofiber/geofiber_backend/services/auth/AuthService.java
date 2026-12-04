@@ -98,6 +98,13 @@ public class AuthService {
         return issue(membership.getUser(), membership);
     }
 
+    /** Abre sessão sem senha para um vínculo ativo (usado pela demonstração). Sem vínculo → 401. */
+    public AuthTokens issueFor(UUID userId, UUID tenantId) {
+        TenantMembershipEntity membership = memberships.findActive(userId, tenantId)
+            .orElseThrow(AuthService::invalidCredentials);
+        return issue(membership.getUser(), membership);
+    }
+
     public AuthTokens refresh(String rawRefreshToken) {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             throw invalidCredentials();

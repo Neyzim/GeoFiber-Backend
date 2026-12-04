@@ -53,6 +53,9 @@ permissão, ou que não é o dono do elemento).
 - `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN` ou `MEMBER`) → `201` com
   `{"user", "existingUser"}`. Se o e-mail já tem conta (em outro provedor), só ganha o vínculo: nome e
   senha não mudam e `existingUser` é `true`. Já membro → `409`. Numa demonstração, e-mail existente → `409`.
+  E-mail de uma conta que só existe em demonstrações (cadastrada por um visitante) → `409` "Este e-mail é de
+  uma conta de demonstração. Use outro e-mail." (vale também para a equipe e a criação de provedor em
+  `/platform`).
 - `PATCH /api/v1/users/{id}/active` com `{"active": false}` → desativa o vínculo; o acesso a este
   provedor cai na próxima requisição. Não vale para a própria conta (`409`).
 - `PATCH /api/v1/users/{id}/role` com `{"role"}` → muda o papel neste provedor. Não vale para a própria
@@ -268,6 +271,33 @@ GeoJSON espera `[lng, lat]`: converta com cuidado (pontos no oceano costumam ser
 
 **Tipos TypeScript.** Gere os modelos a partir da especificação em vez de escrevê-los à mão, por
 exemplo: `npx openapi-typescript http://localhost:8080/v3/api-docs -o src/api/schema.d.ts`.
+
+## Demonstração (sem cadastro)
+
+Pública (sem token) e **desligada por padrão**: só existe com `DEMO_ENABLED=true` no servidor.
+
+- `GET /api/v1/demo` → `200` `{"enabled": true|false}`. Serve para o front decidir se mostra o botão
+  "Experimentar sem cadastro".
+- `POST /api/v1/demo/sessions` (sem corpo) → `200` **igual ao login**: `{"accessToken", "expiresIn"}` e o
+  cookie `geofiber_refresh`. Cria um provedor de demonstração (`kind` `SANDBOX`, nome "Demonstração") que
+  vale **24 h**, com uma rede de exemplo e um visitante `ADMIN` (`visitante-<8 hex>@demo.geofiber`). Cada
+  visitante vê só o próprio sandbox, e os dados são apagados depois que vencem (limpeza a cada hora).
+- **Começar de novo:** o mesmo `POST` com `Authorization: Bearer <token do visitante>` abre uma nova
+  demonstração e, depois que ela abriu, **apaga a anterior** (não espera vencer e libera a vaga). Com token de
+  um provedor de verdade, ou sem token, nada é apagado.
+
+| Status | Quando |
+|---|---|
+| `404` | Demonstração desligada (`DEMO_ENABLED` não é `true`). |
+| `429` | Mais de 5 demonstrações na última hora do mesmo endereço: "Muitas demonstrações abertas deste endereço. Espere uma hora e tente de novo." |
+| `503` | Já há 50 demonstrações ativas: "A demonstração está cheia agora. Tente de novo mais tarde." |
+
+**Para o frontend:** chame `GET /demo` ao abrir a tela de entrada; com `enabled: true`, mostre o botão e,
+ao clicar, `POST /demo/sessions` com `credentials: 'include'`, guarde o `accessToken` em memória e recarregue
+o app, como depois de um login. O provedor da sessão aparece em `/auth/me` com `kind: "SANDBOX"` e
+`expiresAt` (use para a faixa "os dados somem em N h"). Vencida a demonstração, o próximo pedido responde
+`401` e o refresh também falha: leve a pessoa à tela de entrada. Não mostre o texto `SANDBOX` na tela.
+O limite por endereço depende do IP real: atrás de proxy, `server.forward-headers-strategy=native`.
 
 ## Importação de rede (KML/KMZ)
 

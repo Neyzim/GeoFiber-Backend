@@ -1,6 +1,7 @@
 package com.geofiber.geofiber_backend.repositories.tenant;
 
 import com.geofiber.geofiber_backend.entities.tenant.TenantMembershipEntity;
+import com.geofiber.geofiber_backend.enums.tenant.TenantKindEnum;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -38,6 +39,9 @@ public interface TenantMembershipRepository extends JpaRepository<TenantMembersh
     List<TenantMembershipEntity> findAllWithTenantByUserId(@Param("userId") UUID userId);
 
     long countByUserIdAndTenantIdNot(UUID userId, UUID tenantId);
+
+    /** Vínculos do usuário em provedores do tipo indicado (ativos ou não). */
+    long countByUserIdAndTenantKind(UUID userId, TenantKindEnum kind);
 
     long countByTenantId(UUID tenantId);
 

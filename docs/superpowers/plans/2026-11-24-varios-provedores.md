@@ -371,4 +371,4 @@ Conferir que funções/triggers das migrações antigas funcionam com o papel `g
 
 - Rodar o backend com `API_DOCS_ENABLED=true` e o `npm run api:types` no frontend.
 - Plano do frontend: `GeoFiber/docs/superpowers/plans/2026-11-24-varios-provedores-front.md`.
-- Plano da demonstração (backend + front): `2026-11-24-demonstracao.md`.
+- Plano da demonstração (backend + front): `docs/superpowers/plans/2026-12-03-demonstracao.md` (no repositório do frontend).

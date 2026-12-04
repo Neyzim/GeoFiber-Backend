@@ -195,6 +195,30 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 | Porta PON | — | `"OLT port is connected"` |
 | Porta de atendimento | RN-29 | RN-30 |
 
+### 3.11 Demonstração
+- **RN-38** Com `DEMO_ENABLED=true`, qualquer visitante abre uma demonstração sem cadastro
+  (`POST /demo/sessions`): um provedor `SANDBOX` chamado "Demonstração", com `expires_at` = agora + **24 h**,
+  um visitante `visitante-<8 hex>@demo.geofiber` (nome "Visitante", senha aleatória que ninguém conhece,
+  papel `ADMIN`) e uma rede de exemplo pronta (OLT, caixas, cabos, fibras, emendas, splitters e clientes).
+  A resposta é a do login (access token + cookie de refresh). Desligada → `404`.
+- **RN-39** Limites: **5 demonstrações por endereço por hora** → `429 "Muitas demonstrações abertas deste
+  endereço. Espere uma hora e tente de novo."`; **50 demonstrações ativas** (não vencidas) →
+  `503 "A demonstração está cheia agora. Tente de novo mais tarde."`.
+- **RN-40** O sandbox vencido deixa de valer na hora (o filtro JWT responde `401`, RT-16) e é apagado pela
+  limpeza (RT-19). Cada visitante só enxerga o próprio sandbox (RT-16). Em demonstração não se cadastra
+  e-mail que já existe (RT-17).
+- **RN-41** Conta criada numa demonstração não vira conta de provedor de verdade: cadastrar num provedor
+  `STANDARD` (por `/users`, pela equipe da plataforma ou ao criar provedor) um e-mail que já existe, mas que
+  não tem vínculo com nenhum provedor `STANDARD` (só demonstrações ou nenhum) e não é dono da plataforma →
+  `409 "Este e-mail é de uma conta de demonstração. Use outro e-mail."`. Sem isso, um visitante anônimo
+  cadastraria no sandbox o e-mail de outra pessoa com uma senha que ele conhece e tomaria a conta quando um
+  provedor a vinculasse (o vínculo mantém a senha). Quem já está num provedor de verdade continua sendo só
+  vinculado.
+- **RN-42** "Começar de novo": `POST /demo/sessions` com o token de um visitante (provedor atual `SANDBOX`, do
+  qual ele é membro) abre a nova demonstração e, **depois** que ela abriu, apaga a anterior (RT-19
+  `DemoCleanup.remove`; uma falha nisso só é registrada e não derruba a nova sessão). Sem token ou com token
+  de provedor `STANDARD`: nada é apagado.
+
 ---
 
 ## 4. Requisitos técnicos
@@ -306,7 +330,8 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 - **RT-17 Usuários do provedor e dono da plataforma**:
   - `/users` lista e altera só os vínculos do provedor atual. Cadastrar e-mail que já existe (em outro
     provedor) só cria o vínculo, sem mudar nome nem senha (`existingUser: true`); já membro → `409`;
-    numa demonstração (SANDBOX) → `409`.
+    numa demonstração (SANDBOX) → `409`; num provedor STANDARD, conta que só está em demonstrações
+    (RN-41) → `409` (`UserService.addMember`, vale também para `/platform/...`).
   - Desativar e mudar o papel valem só para o vínculo deste provedor; não valem para a própria conta
     (`409`). O acesso cai na hora porque o filtro e o refresh conferem o vínculo; os refresh tokens não
     são revogados (reapresentar um revogado derrubaria as sessões da pessoa nos outros provedores).
@@ -319,6 +344,23 @@ cabo e as portas de atendimento geradas por um splitter excluído.
     `/platform/users`: todas as contas com os vínculos (duas consultas), bloquear/desbloquear a conta
     inteira (`app_user.active`, revoga as sessões; a própria → 409) e trocar a senha de qualquer conta. O dono da plataforma **não** lê a rede dos provedores
     (token sem `tid` não passa de `/auth/me` e `/platform/**`).
+- **RT-18 Semeadura da demonstração** (`services/demo`): `DemoService.start` confere os limites, cria o
+  provedor SANDBOX e o visitante (cada passo na própria transação, porque o RLS liga no começo da
+  transação conforme o `TenantContext`) e então roda o `DemoNetworkSeeder` **pelos services de sempre**,
+  sob `TenantContext`/`SecurityContext` do visitante: a rede nasce com as mesmas regras e validações da
+  API e com o visitante como criador (RT-15), então ele edita tudo. Se a semeadura falha, o provedor e o
+  visitante são apagados e o erro sobe (`500`). `DemoSessionLimiter` guarda as aberturas por endereço em
+  memória (janela deslizante de 1 h, por instância): com várias instâncias o limite vale por instância.
+  Atrás de proxy reverso, `server.forward-headers-strategy=native` para usar o IP do cliente (como no login).
+  `AuthService.issueFor` emite os tokens e `AuthCookies` monta o cookie, iguais aos do login.
+  A rota é pública, mas o filtro JWT ainda autentica um Bearer válido: o controller lê o usuário por
+  `CurrentUserProvider.find()` (vazio sem token) e, se o provedor atual dele é `SANDBOX` e ele é membro,
+  `DemoService` apaga esse sandbox depois de emitir a nova sessão (RN-42).
+- **RT-19 Limpeza da demonstração** (`DemoCleanup`, `@Scheduled` a cada hora, primeira execução 5 min
+  depois da subida; `config/SchedulingConfig`): apaga só provedores `SANDBOX` vencidos, um por transação
+  (uma falha é registrada e não impede os outros). A rede, os vínculos e os refresh tokens saem por
+  `ON DELETE CASCADE`; depois saem os usuários sem vínculo com nenhum outro provedor (dono da
+  plataforma nunca). Sem migração: `tenant.kind` e `expires_at` já existiam (V11).
 
 ---
 

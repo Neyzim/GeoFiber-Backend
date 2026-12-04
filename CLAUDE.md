@@ -53,6 +53,10 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
   liga o Row Level Security (V12, papel `geofiber_tenant`) em cada transação. Entidade nova de rede: estender
   `TenantOwnedEntity` e, na migração, `tenant_id` + política `tenant_isolation` (ver V11/V12). Trabalho
   fora de requisição (runner, job) usa `TenantContext.runAs(...)`. Recurso de outro provedor é `404`.
+- **Demonstração** (SPECS RN-38..40, RT-18/19; `DEMO_ENABLED`, padrão `false`): `services/demo` (`DemoService`,
+  `DemoNetworkSeeder`, `DemoSessionLimiter`, `DemoCleanup`, `DemoSettings`) e `controllers/demo/DemoController`
+  (`GET /demo`, `POST /demo/sessions`). O seeder usa os services como o visitante (sob `TenantContext`);
+  o limite por IP é em memória. O `IntegrationTest` liga `geofiber.demo.enabled=true` e zera o limitador.
 - **Cliente** tem status ACTIVE/BLOCKED/CANCELLED; cancelar libera a porta (exceto se FAULTY). Mudanças de status/porta são gravadas em `customer_status_history`; DELETE é só para cadastro feito por engano.
 - `readmodel/` contém leituras agregadas para o frontend (cabos de uma caixa/OLT, fibras com ligação de cada ponta, visão geral da caixa) e `POST /cables/{id}/structure` (cria tubos + fibras em uma transação, cores ABNT).
 

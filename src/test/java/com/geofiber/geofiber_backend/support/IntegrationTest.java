@@ -6,6 +6,7 @@ import com.geofiber.geofiber_backend.enums.user.UserRoleEnum;
 import com.geofiber.geofiber_backend.security.JwtService;
 import com.geofiber.geofiber_backend.security.LoginAttemptLimiter;
 import com.geofiber.geofiber_backend.services.auth.UserService;
+import com.geofiber.geofiber_backend.services.demo.DemoSessionLimiter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -25,7 +26,8 @@ import java.util.UUID;
     "geofiber.bootstrap.admin.email=admin@teste.com",
     "geofiber.bootstrap.admin.password=senha-de-teste-123",
     "geofiber.security.jwt-secret=segredo-de-teste-com-mais-de-trinta-e-dois-bytes",
-    "API_DOCS_ENABLED=true"
+    "API_DOCS_ENABLED=true",
+    "geofiber.demo.enabled=true"
 })
 public abstract class IntegrationTest {
     @Autowired
@@ -43,6 +45,9 @@ public abstract class IntegrationTest {
     @Autowired
     private LoginAttemptLimiter loginAttemptLimiter;
 
+    @Autowired
+    private DemoSessionLimiter demoSessionLimiter;
+
     /** Token de um administrador criado para cada teste; o banco é limpo depois, então recriamos sempre. */
     protected String token;
 
@@ -51,12 +56,16 @@ public abstract class IntegrationTest {
     /** Provedor do usuário {@link #token}. */
     protected UUID tenantId;
 
+    /** Usuário administrador do {@link #token}. */
+    protected UUID adminId;
+
     @BeforeEach
     void createFixtures() {
         // O limite de tentativas de login vive no contexto compartilhado entre os testes.
         loginAttemptLimiter.clear();
+        demoSessionLimiter.clear();
         tenantId = newTenant("Provedor de teste");
-        UUID adminId = newUser("Administradora de teste", "admin-teste@teste.com",
+        adminId = newUser("Administradora de teste", "admin-teste@teste.com",
             "senha-admin-teste-123", tenantId, UserRoleEnum.ADMIN);
         token = tokenFor(adminId, tenantId, UserRoleEnum.ADMIN);
         fx = new NetworkFixtures(mvc, token);

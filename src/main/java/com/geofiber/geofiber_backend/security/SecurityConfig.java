@@ -42,6 +42,7 @@ public class SecurityConfig {
             .addFilterBefore(new JwtAuthenticationFilter(jwtService, memberships, users), UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                .requestMatchers("/api/v1/demo", "/api/v1/demo/sessions").permitAll()
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error").permitAll()
                 // Dono da plataforma: gestão de provedores. O token só de plataforma não alcança a rede.
                 .requestMatchers("/api/v1/platform/**").hasRole("PLATFORM")

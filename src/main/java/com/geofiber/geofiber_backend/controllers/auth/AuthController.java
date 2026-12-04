@@ -16,7 +16,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,8 +31,7 @@ import java.util.Optional;
 @RequestMapping("/api/v1/auth")
 @Tag(name = "Autenticação", description = "Login, renovação de sessão e logout. O refresh token vai em cookie httpOnly.")
 public class AuthController {
-    static final String COOKIE = "geofiber_refresh";
-    private static final String COOKIE_PATH = "/api/v1/auth";
+    static final String COOKIE = AuthCookies.COOKIE;
 
     private final AuthService authService;
     private final LoginAttemptLimiter limiter;
@@ -51,7 +49,7 @@ public class AuthController {
             + "e devolve um par novo no outro provedor.")
     public ResponseEntity<TokenResponse> switchTenant(@Valid @RequestBody SwitchTenantRequest request,
             @CookieValue(name = COOKIE, required = false) String refreshToken) {
-        return withCookie(authService.switchTenant(currentUser.current().id(), refreshToken, request.tenantId()));
+        return AuthCookies.withCookie(authService.switchTenant(currentUser.current().id(), refreshToken, request.tenantId()));
     }
 
     @GetMapping("/me")
@@ -81,14 +79,14 @@ public class AuthController {
             throw exception;
         }
         limiter.reset(key);
-        return withCookie(tokens);
+        return AuthCookies.withCookie(tokens);
     }
 
     @PostMapping("/refresh")
     @Operation(summary = "Renova o access token",
         description = "Lê o refresh token do cookie e gira um novo par. Reuso de token antigo encerra todas as sessões do usuário.")
     public ResponseEntity<TokenResponse> refresh(@CookieValue(name = COOKIE, required = false) String refreshToken) {
-        return withCookie(authService.refresh(refreshToken));
+        return AuthCookies.withCookie(authService.refresh(refreshToken));
     }
 
     @PostMapping("/logout")
@@ -96,23 +94,7 @@ public class AuthController {
     public ResponseEntity<Void> logout(@CookieValue(name = COOKIE, required = false) String refreshToken) {
         authService.logout(refreshToken);
         return ResponseEntity.noContent()
-            .header(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString())
-            .build();
-    }
-
-    private static ResponseEntity<TokenResponse> withCookie(AuthTokens tokens) {
-        return ResponseEntity.ok()
-            .header(HttpHeaders.SET_COOKIE, cookie(tokens.refreshToken(), AuthService.REFRESH_TTL).toString())
-            .body(new TokenResponse(tokens.accessToken(), tokens.expiresIn()));
-    }
-
-    private static ResponseCookie cookie(String value, Duration maxAge) {
-        return ResponseCookie.from(COOKIE, value)
-            .httpOnly(true)
-            .secure(true)
-            .sameSite("Strict")
-            .path(COOKIE_PATH)
-            .maxAge(maxAge)
+            .header(HttpHeaders.SET_COOKIE, AuthCookies.cookie("", Duration.ZERO).toString())
             .build();
     }
 }

@@ -161,7 +161,7 @@ public class DemoNetworkSeeder {
 
         trays.create(net.ceo.id(), new TrayRequest(1, 12));
         SplitterResponse ceoSplitter = splitters.create(net.ceo.id(),
-            new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, false));
+            new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null, false));
         linkPort(ceoSplitter, port(ceoSplitter, 1), trunk1, FiberEndEnum.B);
         for (int n = 1; n <= CTO_NAMES.length; n++) {
             // Saídas do splitter: portas 2..N+1; na tela, saídas 1..N.
@@ -170,7 +170,7 @@ public class DemoNetworkSeeder {
 
         for (int n = 1; n <= CTO_NAMES.length; n++) {
             SplitterResponse splitter = splitters.create(net.ctos.get(n - 1).id(),
-                new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null));
+                new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null, null));
             linkPort(splitter, port(splitter, 1), fiber(net.distribution, n), FiberEndEnum.B);
         }
 

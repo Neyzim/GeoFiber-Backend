@@ -172,4 +172,98 @@ class ServicePortIT extends IntegrationTest {
         assertEquals(output, JsonPath.read(switched, "$.splitterPortId"));
         assertEquals("AVAILABLE", jdbc.queryForObject("SELECT status FROM fiber WHERE id = ?", String.class, fiber));
     }
+
+    // RN-24/RN-25: splitter conectorizado.
+
+    @Test
+    void splitterInCtoIsConnectorizedByDefault() {
+        UUID cto = fx.box("CTO", 8, null);
+
+        String splitter = splitter(cto, "RATIO_1_2");
+
+        assertEquals(true, JsonPath.read(splitter, "$.connectorized"));
+        assertEquals(2, ((List<?>) JsonPath.read(fx.getJson(servicePorts(cto), 200), "$")).size());
+        assertEquals(List.of(true), JsonPath.read(fx.getJson(API + "/boxes/" + cto + "/splitters", 200), "$[*].connectorized"));
+    }
+
+    @Test
+    void splitterInCtoCanBeNotConnectorized() {
+        UUID cto = fx.box("CTO", 8, null);
+
+        String splitter = fx.postJson(API + "/boxes/" + cto + "/splitters",
+            "{\"ratio\":\"RATIO_1_2\",\"balanced\":true,\"connectorized\":false}", 201);
+
+        assertEquals(false, JsonPath.read(splitter, "$.connectorized"));
+        assertEquals("[]", fx.getJson(servicePorts(cto), 200));
+    }
+
+    @Test
+    void connectorizedWinsOverCreateServicePorts() {
+        UUID cto = fx.box("CTO", 8, null);
+
+        String splitter = fx.postJson(API + "/boxes/" + cto + "/splitters",
+            "{\"ratio\":\"RATIO_1_2\",\"balanced\":true,\"connectorized\":true,\"createServicePorts\":false}", 201);
+
+        assertEquals(true, JsonPath.read(splitter, "$.connectorized"));
+        assertEquals(2, ((List<?>) JsonPath.read(fx.getJson(servicePorts(cto), 200), "$")).size());
+    }
+
+    @Test
+    void createServicePortsStillDecidesWhenConnectorizedIsMissing() {
+        UUID cto = fx.box("CTO", 8, null);
+
+        String splitter = fx.postJson(API + "/boxes/" + cto + "/splitters",
+            "{\"ratio\":\"RATIO_1_2\",\"balanced\":true,\"createServicePorts\":false}", 201);
+
+        assertEquals(false, JsonPath.read(splitter, "$.connectorized"));
+    }
+
+    @Test
+    void splitterOutsideCtoIsNotConnectorizedAndCannotBe() {
+        UUID ceo = fx.box("CEO", null, null);
+
+        assertEquals(false, JsonPath.read(splitter(ceo, "RATIO_1_2"), "$.connectorized"));
+        String body = fx.postJson(API + "/boxes/" + ceo + "/splitters",
+            "{\"ratio\":\"RATIO_1_2\",\"balanced\":true,\"connectorized\":true}", 400);
+        assertEquals("Only CTO boxes have service ports", JsonPath.read(body, "$.detail"));
+    }
+
+    @Test
+    void connectorizedOutputWithoutServicePortStillRejectsFiber() {
+        UUID cto = fx.box("CTO", 8, null);
+        String splitter = splitter(cto, "RATIO_1_2");
+        String output = JsonPath.read(splitter, "$.ports[1].id");
+        fx.delete(servicePorts(cto) + "/" + JsonPath.read(fx.getJson(servicePorts(cto), 200), "$[0].id"), 204);
+        UUID fiber = fiberAttachedTo(cto);
+
+        String body = fx.putJson(API + "/splitters/" + JsonPath.read(splitter, "$.id") + "/ports/" + output,
+            "{\"fiberId\":\"" + fiber + "\"}", 409);
+
+        assertEquals("Connectorized splitter outputs do not take fibers", JsonPath.read(body, "$.detail"));
+    }
+
+    @Test
+    void notConnectorizedOutputTakesFiber() {
+        UUID cto = fx.box("CTO", 8, null);
+        String splitter = fx.postJson(API + "/boxes/" + cto + "/splitters",
+            "{\"ratio\":\"RATIO_1_2\",\"balanced\":true,\"connectorized\":false}", 201);
+        String output = JsonPath.read(splitter, "$.ports[1].id");
+        UUID fiber = fiberAttachedTo(cto);
+
+        String port = fx.putJson(API + "/splitters/" + JsonPath.read(splitter, "$.id") + "/ports/" + output,
+            "{\"fiberId\":\"" + fiber + "\"}", 200);
+
+        assertEquals(fiber.toString(), JsonPath.read(port, "$.fiberId"));
+    }
+
+    @Test
+    void connectorizedInputStillTakesFiber() {
+        UUID cto = fx.box("CTO", 8, null);
+        String splitter = splitter(cto, "RATIO_1_2");
+        String input = JsonPath.read(splitter, "$.ports[0].id");
+        UUID fiber = fiberAttachedTo(cto);
+
+        fx.putJson(API + "/splitters/" + JsonPath.read(splitter, "$.id") + "/ports/" + input,
+            "{\"fiberId\":\"" + fiber + "\"}", 200);
+    }
 }

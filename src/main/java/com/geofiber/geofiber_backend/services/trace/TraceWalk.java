@@ -43,6 +43,9 @@ final class TraceWalk {
     private final Set<UUID> cableIds = new HashSet<>();
     private final Set<UUID> boxIds = new HashSet<>();
     private final Set<UUID> oltIds = new HashSet<>();
+    private final Set<UUID> oltPortIds = new HashSet<>();
+    /** Cabos e caixas na ordem em que o caminho passa (ver {@link UpstreamPath#order()}). */
+    private final List<UUID> order = new ArrayList<>();
     /** Clientes e problemas das saídas de splitters aninhados, que não aparecem na lista. */
     private int hiddenCustomers;
     private boolean hiddenBroken;
@@ -75,7 +78,7 @@ final class TraceWalk {
 
     /** Cabos, caixas e OLTs atravessados pelos passos registrados até agora. */
     UpstreamPath upstreamPath() {
-        return new UpstreamPath(cableIds, boxIds, oltIds);
+        return new UpstreamPath(cableIds, boxIds, oltIds, oltPortIds, order);
     }
 
     /** Clientes alcançados, contando também os de saídas aninhadas. */
@@ -153,6 +156,7 @@ final class TraceWalk {
     void upFromOutput(SplitterEntity splitter) {
         if (addStep(net.splitterStep(splitter))) {
             boxIds.add(splitter.getBox().getId());
+            order.add(splitter.getBox().getId());
             upThroughInput(splitter);
         }
     }
@@ -190,6 +194,7 @@ final class TraceWalk {
             return;
         }
         cableIds.add(termination.getFiber().getCable().getId());
+        order.add(termination.getFiber().getCable().getId());
         if (!visited.add(other.getId())) {
             breaks.add(loopAt(other));
             return;
@@ -203,6 +208,7 @@ final class TraceWalk {
             if (addStep(net.oltPortStep(termination.getOltPort()))) {
                 reachedOlt = true;
                 oltIds.add(termination.getOltPort().getOlt().getId());
+                oltPortIds.add(termination.getOltPort().getId());
             }
             return;
         }
@@ -225,6 +231,7 @@ final class TraceWalk {
             return;
         }
         boxIds.add(connection.getBox().getId());
+        order.add(connection.getBox().getId());
         if (!visited.add(partner.getId())) {
             breaks.add(loopAt(partner));
             return;

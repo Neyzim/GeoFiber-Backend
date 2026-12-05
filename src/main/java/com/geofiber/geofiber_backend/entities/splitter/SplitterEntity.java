@@ -38,6 +38,10 @@ public class SplitterEntity extends TenantOwnedEntity {
     @Column(nullable = false)
     private boolean balanced;
 
+    /** Cada saída vira uma porta de atendimento e não recebe fibra (RN-24/RN-25). Fixo depois de criado. */
+    @Column(nullable = false)
+    private boolean connectorized;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "box_id", nullable = false)
     private BoxAssetEntity box;

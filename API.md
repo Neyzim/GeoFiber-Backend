@@ -129,8 +129,10 @@ OLT ── porta PON ──(ponta A)── fibra ──(ponta B)──┐
   pode estar numa ligação por vez.
 - **Caixa**: `CTO`, `CEO` ou `DIO`. `trayCapacity` limita as bandejas. Numa CTO,
   `powerCapacity` é o número máximo de **portas de atendimento** (numeradas de 1 até esse valor).
-- **Splitter**: porta 1 é a entrada; as portas 2..N+1 são as saídas. Numa CTO, criar um
-  splitter gera por padrão uma porta de atendimento por saída (`createServicePorts`).
+- **Splitter**: porta 1 é a entrada; as portas 2..N+1 são as saídas. Numa CTO, o splitter é por
+  padrão **conectorizado** (`connectorized: true`): cada saída vira uma porta de atendimento e não
+  recebe fibra. Envie `"connectorized": false` para fundir fibras nas saídas. O campo vem sempre na
+  resposta e não muda depois de criado (`createServicePorts`, o nome antigo, só vale sem ele).
 - **Porta de atendimento** (só em CTO): onde o drop do cliente é conectado. É alimentada por
   **uma** saída de splitter da mesma caixa **ou** por uma ponta de fibra.
 - **Cliente**: ligado a uma porta de atendimento livre e com fonte óptica. Tem situação
@@ -349,19 +351,23 @@ Erros: `404` para item inicial inexistente; `400` para `kind` ou `direction` inv
 
 ## Impacto de manutenção
 
-Para um cabo, uma caixa ou uma OLT, lista os clientes que dependem dele e as caixas e OLTs no caminho
-deles. Só leitura, sem parâmetros.
+Para um cabo, uma caixa, uma OLT ou uma porta PON, lista os clientes que dependem dele, as caixas e OLTs
+no caminho deles e os cabos que levam o sinal até eles. Só leitura, sem parâmetros.
 
 - `GET /api/v1/impact/cables/{id}`
 - `GET /api/v1/impact/boxes/{id}`
 - `GET /api/v1/impact/olts/{id}`
+- `GET /api/v1/impact/olt-ports/{id}` (porta PON; `label` como "OLT-1 · placa 1 · porta 3")
 
 Resposta `200`:
 
-- `target`: `kind` (`CABLE`, `BOX` ou `OLT`), `id`, `label` e `coordinates` (traçado para cabo, um ponto
-  para caixa e OLT).
-- `totals`: `customers`, `boxes` e `olts` exatos, mesmo quando a lista foi cortada. Caixas e OLTs
-  excluem o próprio alvo.
+- `target`: `kind` (`CABLE`, `BOX`, `OLT` ou `OLT_PORT`), `id`, `label` e `coordinates` (traçado para
+  cabo, um ponto para caixa e OLT; a porta PON usa o ponto da OLT).
+- `totals`: `customers`, `boxes`, `olts` e `cables` exatos, mesmo quando a lista foi cortada. Caixas e
+  OLTs excluem o próprio alvo (a porta PON exclui a OLT dela).
+- `cables`: cabos entre o alvo e os clientes, por nome, com `id`, `label` e `coordinates` (traçado). Para
+  cabo e caixa, só os que ficam do lado dos clientes (o cabo alvo não entra); para OLT e porta PON, todos
+  os do caminho.
 - `boxes`: caixas do caminho dos clientes, por nome. Cada uma traz os seus clientes afetados.
 - `olts`: OLTs do caminho, exceto a própria.
 - `truncated`: `true` quando há mais de 2000 clientes afetados; a lista mostra os 2000 primeiros por nome.
@@ -403,6 +409,7 @@ Principais `409`:
 | `Fiber is BROKEN and cannot be connected` | Fibra marcada como rompida ou reservada. |
 | `Cable still has fibers connected at a detached element` | Tentativa de tirar da lista um elemento onde o cabo ainda tem ligações. |
 | `Splitter port already feeds a service port` | Saída de splitter já alimenta uma porta de atendimento. |
+| `Connectorized splitter outputs do not take fibers` | Saída de splitter conectorizado não recebe fibra. |
 | `Service port has no optical source` / `Service port is not available` | Cliente em porta sem fonte, ocupada ou reservada. |
 | `A cancelled customer cannot use a service port` | Cliente cancelado não pode ser ligado a uma porta. |
 | `Tray N is full` | Bandeja sem posição livre. |

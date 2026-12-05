@@ -137,11 +137,17 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
 ### 3.6 Splitters
 - **RN-22** A porta 1 é a entrada; as portas 2..N+1 são as saídas (N = razão).
 - **RN-23** A razão é imutável: `400 "Splitter ratio cannot be changed"`. Só `balanced` é editável.
-- **RN-24** Numa CTO, criar um splitter gera por padrão uma porta de atendimento por saída
-  (`createServicePorts`, padrão `true` em CTO e `false` nas demais), numeradas após a maior
-  existente. Se não couberem em `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`.
+- **RN-24** Splitter **conectorizado** (`connectorized`, só em CTO; padrão `true` em CTO e `false` nas
+  demais) gera uma porta de atendimento por saída, numeradas após a maior existente. Se não couberem em
+  `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`. Fora de CTO:
+  `400 "Only CTO boxes have service ports"`. Sem `connectorized` no pedido, vale o antigo
+  `createServicePorts` (mesmo padrão); com ele, `createServicePorts` é ignorado. Fixo depois de criado (o
+  `PUT` ignora o campo). A resposta sempre traz `connectorized`; na migração V13, splitters antigos ficaram
+  conectorizados se alguma saída alimentava uma porta de atendimento.
 - **RN-25** Saída que alimenta uma porta de atendimento não recebe fibra:
-  `409 "Splitter port already feeds a service port"`.
+  `409 "Splitter port already feeds a service port"`. Saída de splitter conectorizado também não, mesmo
+  sem porta de atendimento (ex.: a porta foi excluída): `409 "Connectorized splitter outputs do not take
+  fibers"`. A entrada recebe fibra normalmente.
 
 ### 3.7 Portas de atendimento (só em CTO)
 - **RN-26** Existem apenas em CTO: `400 "Only CTO boxes have service ports"`. Uma CTO com portas
@@ -280,11 +286,14 @@ cabo e as portas de atendimento geradas por um splitter excluído.
     caminho e como `FREE` no resumo (não é quebra de rede).
   - Posição de quebra: o equipamento onde a ponta está ligada; ponta sem ligação usa o elemento de
     início (A) ou de fim (B) do cabo.
-- **RT-13 Impacto de manutenção** (`GET /impact/cables/{id}`, `/impact/boxes/{id}`, `/impact/olts/{id}`):
-  só leitura. Um cliente depende do item quando o caminho UPSTREAM dele (o mesmo do RT-12) passa por
-  ele: cabo pelo trecho de fibra; caixa por qualquer elemento dentro dela (incluindo a porta de
-  atendimento do cliente); OLT pela porta PON. Cliente cancelado não conta. Sem rota alternativa.
-  Um cliente conta uma vez. `totals` são exatos; a lista de clientes para em 2000 (`truncated`).
+- **RT-13 Impacto de manutenção** (`GET /impact/cables/{id}`, `/impact/boxes/{id}`, `/impact/olts/{id}`,
+  `/impact/olt-ports/{id}`): só leitura. Um cliente depende do item quando o caminho UPSTREAM dele (o
+  mesmo do RT-12) passa por ele: cabo pelo trecho de fibra; caixa por qualquer elemento dentro dela
+  (incluindo a porta de atendimento do cliente); OLT por qualquer porta PON; porta PON por ela mesma.
+  Cliente cancelado não conta. Sem rota alternativa. Um cliente conta uma vez. `totals` são exatos; a
+  lista de clientes para em 2000 (`truncated`). **Cabos afetados** (`cables`, com o traçado): os que
+  ficam entre o alvo e os clientes, na ordem do caminho — para cabo e caixa, só os atravessados antes de
+  chegar ao alvo (o próprio cabo alvo não entra); para OLT e porta PON, todos os do caminho.
 - **RT-14 Autenticação e papéis** (`/api/v1/auth/*`, `/api/v1/users/*`): access token JWT (HS256,
   15 min) no header `Authorization: Bearer`. Refresh token opaco de 14 dias em cookie
   `geofiber_refresh` (HttpOnly, Secure, SameSite=Strict, Path=/api/v1/auth); no banco fica só o

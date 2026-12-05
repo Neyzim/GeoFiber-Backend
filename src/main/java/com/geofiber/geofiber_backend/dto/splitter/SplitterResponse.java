@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record SplitterResponse(
-    UUID id, UUID boxId, SplitterRatioEnum ratio, boolean balanced,
+    UUID id, UUID boxId, SplitterRatioEnum ratio, boolean balanced, boolean connectorized,
     List<SplitterPortResponse> ports
 ) {
 }

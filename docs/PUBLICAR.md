@@ -32,6 +32,7 @@ Modelo pronto: `deploy/backend.env.example` → copie para `/etc/geofiber/backen
 | `CORS_ALLOWED_ORIGINS` | o endereço do site, ex.: `https://geofiber.seudominio.com.br` |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | só na **primeira** subida (cria o administrador quando não há usuários). Depois, remova a senha do ambiente. |
 | `API_DOCS_ENABLED` | **não defina** (ou `false`). Swagger e `/v3/api-docs` respondem `404`. |
+| `DEMO_ENABLED` | `true` só no deploy de portfólio/demonstração (botão "Experimentar sem cadastro": sandbox de 24 h, 5 por endereço por hora, 50 ativos, limpeza a cada hora). Ausente ou `false`: `/demo/sessions` responde `404`. O limite por endereço é em memória, por instância, e precisa de `SERVER_FORWARD_HEADERS_STRATEGY=native` atrás do proxy (como o limite de login). |
 | `SERVER_ADDRESS` | `127.0.0.1` (o backend não aceita conexão de fora, só do proxy) |
 | `SERVER_FORWARD_HEADERS_STRATEGY` | `native`: o backend passa a ler o IP real do cliente no `X-Forwarded-For` do proxy. O limite de login (5 erros em 15 min por e-mail + origem) depende disso; sem ele, todos parecem vir do proxy e a contagem fica só por e-mail. |
 
@@ -59,6 +60,18 @@ Modelo pronto: `deploy/backend.env.example` → copie para `/etc/geofiber/backen
 
   A extensão PostGIS é criada pela migração V1; se o usuário da aplicação não puder criá-la, rode
   `CREATE EXTENSION IF NOT EXISTS postgis;` uma vez como superusuário antes da primeira subida.
+- **Isolamento entre provedores (V12):** a migração cria o papel `geofiber_tenant` (sem login, não pula
+  Row Level Security) e o concede ao usuário da aplicação; a cada transação a aplicação entra nesse papel.
+  Para isso o usuário da aplicação precisa de `CREATEROLE` **na primeira subida com a V12**. Se não quiser
+  dar essa permissão, crie o papel antes, como superusuário:
+
+  ```sql
+  CREATE ROLE geofiber_tenant NOLOGIN NOBYPASSRLS;
+  GRANT geofiber_tenant TO geofiber_app;
+  ```
+
+  Conferir depois de subir: `SELECT relname, relforcerowsecurity FROM pg_class WHERE relname = 'network_box';`
+  deve mostrar `t`.
 - O Flyway aplica as migrações ao subir (`ddl-auto=validate`). Faça backup antes de publicar uma
   versão com migração nova.
 - Backup diário: `pg_dump -Fc geofiber > geofiber-AAAA-MM-DD.dump`, guardado fora do servidor.

@@ -33,7 +33,9 @@ class BootstrapAdminIT extends IntegrationTest {
 
         runner.run(null);
 
-        assertEquals("ADMIN", jdbc.queryForObject("SELECT role FROM app_user WHERE email = ?", String.class, ADMIN_EMAIL));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT platform_admin FROM app_user WHERE email = ?", Boolean.class, ADMIN_EMAIL));
+        assertEquals("ADMIN", jdbc.queryForObject("SELECT m.role FROM tenant_membership m JOIN app_user u ON u.id = m.user_id "
+            + "WHERE u.email = ? AND m.tenant_id = '7e9a4c1e-0d6b-4c7f-9a51-3f2a1b000001'", String.class, ADMIN_EMAIL));
         String stored = jdbc.queryForObject("SELECT password_hash FROM app_user WHERE email = ?", String.class, ADMIN_EMAIL);
         assertNotEquals(ADMIN_PASSWORD, stored);
         assertTrue(passwordEncoder.matches(ADMIN_PASSWORD, stored));
@@ -42,8 +44,9 @@ class BootstrapAdminIT extends IntegrationTest {
     @Test
     void legacyRowsAreAdoptedByBootstrapAdmin() {
         jdbc.execute("TRUNCATE app_user CASCADE");
-        jdbc.update("INSERT INTO network_olt (id, name, usage_status, geom) VALUES (?, 'OLT-antiga', 'PLANNED', "
-            + "ST_SetSRID(ST_MakePoint(-46.6, -23.5), 4326))", UUID.randomUUID());
+        jdbc.update("INSERT INTO tenant (id, name) VALUES ('7e9a4c1e-0d6b-4c7f-9a51-3f2a1b000001', 'Provedor principal') ON CONFLICT DO NOTHING");
+        jdbc.update("INSERT INTO network_olt (id, name, usage_status, geom, tenant_id) VALUES (?, 'OLT-antiga', 'PLANNED', "
+            + "ST_SetSRID(ST_MakePoint(-46.6, -23.5), 4326), '7e9a4c1e-0d6b-4c7f-9a51-3f2a1b000001')", UUID.randomUUID());
 
         runner.run(null);
 

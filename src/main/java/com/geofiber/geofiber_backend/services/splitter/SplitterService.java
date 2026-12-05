@@ -78,15 +78,16 @@ public class SplitterService {
     }
 
     /**
-     * Cria o splitter com a porta de entrada (número 1) e as portas de saída (2..N+1). Numa CTO,
-     * por padrão gera uma porta de atendimento por saída.
+     * Cria o splitter com a porta de entrada (número 1) e as portas de saída (2..N+1). Conectorizado
+     * (padrão numa CTO; RN-24) gera uma porta de atendimento por saída. {@code connectorized} decide;
+     * sem ele, vale o antigo {@code createServicePorts}.
      */
     public SplitterResponse create(UUID boxId, SplitterRequest request) {
         BoxAssetEntity box = boxRepository.findById(boxId).orElseThrow(notFound("Box"));
         ownership.requireOwner(box.getCreatedBy());
-        boolean createServicePorts = request.createServicePorts() == null
-            ? box.getType() == BoxTypeEnum.CTO : request.createServicePorts();
-        if (createServicePorts) {
+        Boolean requested = request.connectorized() != null ? request.connectorized() : request.createServicePorts();
+        boolean connectorized = requested == null ? box.getType() == BoxTypeEnum.CTO : requested;
+        if (connectorized) {
             ServicePortService.requireCto(box);
         }
 
@@ -94,6 +95,7 @@ public class SplitterService {
         splitter.setBox(box);
         splitter.setRatio(request.ratio());
         splitter.setBalanced(request.balanced());
+        splitter.setConnectorized(connectorized);
         splitterRepository.save(splitter);
 
         List<SplitterPortEntity> ports = new ArrayList<>();
@@ -102,7 +104,7 @@ public class SplitterService {
             ports.add(newPort(splitter, output + 1, PortDirectionEnum.OUTPUT));
         }
         splitterPortRepository.saveAll(ports);
-        if (createServicePorts) {
+        if (connectorized) {
             servicePortService.createForSplitterOutputs(box, ports.subList(1, ports.size()));
         }
         splitterPortRepository.flush();
@@ -130,6 +132,10 @@ public class SplitterService {
         if (servicePort != null && request.fiberId() != null) {
             throw conflict("Splitter port already feeds a service port");
         }
+        if (request.fiberId() != null && port.getDirection() == PortDirectionEnum.OUTPUT
+            && port.getSplitter().isConnectorized()) {
+            throw conflict("Connectorized splitter outputs do not take fibers");
+        }
 
         if (request.fiberId() != null) {
             cableAttachmentService.requireFiberAttachedToBox(request.fiberId(), port.getSplitter().getBox().getId());
@@ -147,7 +153,7 @@ public class SplitterService {
         return toResponse(port, linked, servicePort);
     }
 
-    /** Só {@code balanced} pode mudar; a razão define as portas e é imutável. */
+    /** Só {@code balanced} pode mudar; a razão define as portas e é imutável; {@code connectorized} é ignorado. */
     public SplitterResponse update(UUID boxId, UUID splitterId, SplitterRequest request) {
         SplitterEntity splitter = getSplitter(boxId, splitterId);
         ownership.requireOwner(splitter.getBox().getCreatedBy());
@@ -207,7 +213,8 @@ public class SplitterService {
             .map(port -> toResponse(port, terminations.get(port.getId()), servicePorts.get(port.getId())))
             .toList();
         return new SplitterResponse(
-            splitter.getId(), splitter.getBox().getId(), splitter.getRatio(), splitter.isBalanced(), portResponses
+            splitter.getId(), splitter.getBox().getId(), splitter.getRatio(), splitter.isBalanced(),
+            splitter.isConnectorized(), portResponses
         );
     }
 

@@ -18,7 +18,7 @@ class SecuritySchemaIT extends IntegrationTest {
     }
 
     private void insertUser(String email) {
-        jdbc.update("INSERT INTO app_user (id, name, email, password_hash, role, active) VALUES (?, ?, ?, ?, ?, TRUE)",
-            UUID.randomUUID(), "Pessoa", email, "hash", "MEMBER");
+        jdbc.update("INSERT INTO app_user (id, name, email, password_hash, active) VALUES (?, ?, ?, ?, TRUE)",
+            UUID.randomUUID(), "Pessoa", email, "hash");
     }
 }

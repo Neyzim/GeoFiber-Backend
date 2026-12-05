@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 @RestController
-@Tag(name = "Impacto", description = "Clientes que dependem de um cabo, caixa ou OLT para manutenção.")
+@Tag(name = "Impacto", description = "Clientes que dependem de um cabo, caixa, OLT ou porta PON para manutenção.")
 public class ImpactController {
     private final ImpactService impactService;
 
@@ -38,5 +38,12 @@ public class ImpactController {
         description = "Clientes atendidos pelas portas PON da OLT.")
     public ImpactResponse olt(@PathVariable UUID id) {
         return impactService.olt(id);
+    }
+
+    @GetMapping("/api/v1/impact/olt-ports/{id}")
+    @Operation(summary = "Impacto de uma porta PON",
+        description = "Clientes atendidos por uma porta PON da OLT, com as caixas e os cabos do caminho.")
+    public ImpactResponse oltPort(@PathVariable UUID id) {
+        return impactService.oltPort(id);
     }
 }

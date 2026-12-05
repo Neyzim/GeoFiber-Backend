@@ -39,4 +39,8 @@ public class RefreshTokenEntity {
 
     @Column(name = "revoked_at")
     private Instant revokedAt;
+
+    /** Provedor da sessão. Nulo só na sessão do dono da plataforma sem vínculo. */
+    @Column(name = "tenant_id")
+    private UUID tenantId;
 }

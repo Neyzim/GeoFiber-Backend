@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.cable;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.enums.OpticalColorEnum;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -23,7 +25,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class LooseTubeEntity {
+public class LooseTubeEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

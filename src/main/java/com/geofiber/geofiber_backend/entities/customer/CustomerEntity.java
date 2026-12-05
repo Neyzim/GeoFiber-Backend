@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.customer;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.entities.serviceport.ServicePortEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -25,7 +27,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class CustomerEntity {
+public class CustomerEntity extends TenantOwnedEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

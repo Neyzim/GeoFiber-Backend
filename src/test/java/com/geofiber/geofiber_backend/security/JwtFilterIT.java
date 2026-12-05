@@ -25,10 +25,20 @@ class JwtFilterIT extends IntegrationTest {
 
     @Test
     void validTokenReachesBusinessEndpoint() throws Exception {
-        String token = jwtService.issue(UUID.randomUUID(), UserRoleEnum.MEMBER);
+        String token = tokenFor(newUser("membro-jwt@teste.com", tenantId, UserRoleEnum.MEMBER), tenantId,
+            UserRoleEnum.MEMBER);
 
         mvc.perform(MockMvcRequestBuilders.get("/api/v1/boxes")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
             .andExpect(status().isOk());
+    }
+
+    @Test
+    void validTokenOfUserWithoutMembershipIsUnauthorized() throws Exception {
+        String token = tokenFor(UUID.randomUUID(), tenantId, UserRoleEnum.MEMBER);
+
+        mvc.perform(MockMvcRequestBuilders.get("/api/v1/boxes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+            .andExpect(status().isUnauthorized());
     }
 }

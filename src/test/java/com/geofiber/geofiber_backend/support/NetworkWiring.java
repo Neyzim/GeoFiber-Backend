@@ -80,12 +80,14 @@ public class NetworkWiring {
         UUID first = end(inputFiber, "B");
         UUID second = end(outputFiber, "A");
         UUID connection = UUID.randomUUID();
-        jdbc.update("INSERT INTO optical_connection (id, connection_type, box_id, termination_a_id, termination_b_id)"
-                + " VALUES (?, 'FUSION', ?, LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid))",
-            connection, box, first, second, first, second);
-        jdbc.update("INSERT INTO splice (id, position_number, box_id, input_fiber_id, output_fiber_id, connection_id, tray_id)"
-                + " VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, ?)",
-            position, box, inputFiber, outputFiber, connection, tray);
+        // Linhas inseridas direto levam o provedor da caixa.
+        jdbc.update("INSERT INTO optical_connection (id, connection_type, box_id, termination_a_id, termination_b_id, tenant_id)"
+                + " SELECT ?, 'FUSION', b.id, LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid), b.tenant_id"
+                + " FROM network_box b WHERE b.id = ?",
+            connection, first, second, first, second, box);
+        jdbc.update("INSERT INTO splice (id, position_number, box_id, input_fiber_id, output_fiber_id, connection_id, tray_id, tenant_id)"
+                + " SELECT gen_random_uuid(), ?, b.id, ?, ?, ?, ?, b.tenant_id FROM network_box b WHERE b.id = ?",
+            position, inputFiber, outputFiber, connection, tray, box);
     }
 
     public String createSplitter(UUID box, String ratio, boolean servicePorts) {

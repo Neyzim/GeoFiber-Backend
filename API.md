@@ -20,13 +20,25 @@ produção, deixe a variável sem valor: as duas rotas devolvem `404`.
 Todas as rotas, exceto `/api/v1/auth/login`, `/refresh`, `/logout` e a documentação, exigem o
 header `Authorization: Bearer <accessToken>`.
 
-1. `POST /api/v1/auth/login` com `{"email", "password"}` → `200` com `{"accessToken", "expiresIn"}`
-   (segundos) e o cookie `geofiber_refresh`. Credenciais erradas → `401`. Depois de 5 erros em
-   15 minutos para o mesmo e-mail e origem → `429` com `Retry-After` (segundos) por 15 minutos.
+**Provedores.** Cada provedor de internet tem a própria rede, e uma pessoa pode trabalhar para
+vários. O access token vale para **um** provedor: tudo o que a API lê e grava é desse provedor.
+Elemento de outro provedor responde `404`.
+
+1. `POST /api/v1/auth/login` com `{"email", "password"}` (opcional `"tenantId"`) → `200` com
+   `{"accessToken", "expiresIn"}` (segundos) e o cookie `geofiber_refresh`. Sem `tenantId`, entra no
+   último provedor usado (ou no primeiro por nome). Credenciais erradas, ou `tenantId` de um provedor
+   que não é dela → `401`. Sem nenhum provedor ativo → `403`. Depois de 5 erros em 15 minutos para o
+   mesmo e-mail e origem → `429` com `Retry-After` (segundos) por 15 minutos.
 2. Use o `accessToken` no header. Ele vale 15 minutos.
 3. `POST /api/v1/auth/refresh` (sem corpo; o navegador envia o cookie) → `200` com um novo
    `accessToken` e um cookie novo. O refresh antigo deixa de valer. Sem cookie válido → `401`.
 4. `POST /api/v1/auth/logout` → `204` e o cookie é expirado.
+5. `GET /api/v1/auth/me` → `200` com `{"id", "name", "email", "platformAdmin", "tenant", "tenants"}`.
+   `tenant` é o provedor atual (`null` para o dono da plataforma sem provedor) e `tenants` a lista dos
+   provedores da pessoa; cada um `{"id", "name", "kind" (STANDARD|SANDBOX), "role", "expiresAt"}`.
+6. `POST /api/v1/auth/switch-tenant` com `{"tenantId"}` (e o cookie) → `200` como o login, já no outro
+   provedor; o refresh antigo deixa de valer. Provedor que não é dela → `404`. Depois de trocar,
+   recarregue tudo: os dados em memória eram do provedor anterior.
 
 **Para o frontend:** use `credentials: 'include'` nas chamadas (o cookie é `HttpOnly`, o JavaScript
 não o lê). A origem do front precisa estar em `CORS_ALLOWED_ORIGINS`. O cookie é `Secure`, então
@@ -35,11 +47,42 @@ o navegador só o aceita por HTTPS (ou em `localhost`).
 Respostas: `401` (sem token, credenciais inválidas ou sessão expirada) e `403` (usuário sem
 permissão, ou que não é o dono do elemento).
 
-**Usuários (só `ADMIN`):**
-- `GET /api/v1/users` → `200` com a lista de usuários (ativos e inativos), por nome. Sem senha.
-- `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN` ou `MEMBER`) → `201`.
-- `PATCH /api/v1/users/{id}/active` com `{"active": false}` → desativa e revoga as sessões.
-- `PUT /api/v1/users/{id}/password` com `{"password"}` → redefine e revoga as sessões.
+**Usuários do provedor (só `ADMIN` do provedor atual):**
+- `GET /api/v1/users` → `200` com os membros deste provedor (ativos e inativos), por nome. Sem senha.
+  `role` e `active` são do vínculo com este provedor.
+- `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN` ou `MEMBER`) → `201` com
+  `{"user", "existingUser"}`. Se o e-mail já tem conta (em outro provedor), só ganha o vínculo: nome e
+  senha não mudam e `existingUser` é `true`. Já membro → `409`. Numa demonstração, e-mail existente → `409`.
+  E-mail de uma conta que só existe em demonstrações (cadastrada por um visitante) → `409` "Este e-mail é de
+  uma conta de demonstração. Use outro e-mail." (vale também para a equipe e a criação de provedor em
+  `/platform`).
+- `PATCH /api/v1/users/{id}/active` com `{"active": false}` → desativa o vínculo; o acesso a este
+  provedor cai na próxima requisição. Não vale para a própria conta (`409`).
+- `PATCH /api/v1/users/{id}/role` com `{"role"}` → muda o papel neste provedor. Não vale para a própria
+  conta (`409`).
+- `PUT /api/v1/users/{id}/password` com `{"password"}` → redefine e revoga as sessões. Quem também está
+  em outro provedor → `409` (só a pessoa troca a própria senha).
+- Usuário de outro provedor → `404`.
+
+**Plataforma (só o dono da plataforma, `platformAdmin`):**
+- `GET /api/v1/platform/tenants` → provedores por nome:
+  `{"id", "name", "kind", "active", "createdAt", "memberCount", "elementCount"}`. Sem dados da rede.
+- `POST /api/v1/platform/tenants` com `{"name", "admin": {"name", "email", "password"}}` → `201`. E-mail
+  que já tem conta só ganha o vínculo.
+- `GET /api/v1/platform/tenants/{id}` → o mesmo resumo de um provedor (`404` se não existe).
+- **Equipe de um provedor** `/api/v1/platform/tenants/{id}/members`, com as mesmas regras e respostas de
+  `/users`: `GET` (membros), `POST` (`{"name","email","password","role"}` → `201` `{"user","existingUser"}`),
+  `PATCH /{userId}/active` (desativar = remover do provedor), `PATCH /{userId}/role`, `PUT /{userId}/password`
+  (`409` se a pessoa está em outro provedor). Provedor inexistente → `404`.
+- **Pessoas** `/api/v1/platform/users`: `GET` → contas por nome
+  `{"id","name","email","active","platformAdmin","memberships":[{"tenantId","tenantName","tenantKind","role","active"}]}`;
+  `PATCH /{id}` com `{"active"}` bloqueia/desbloqueia a conta inteira (bloqueada não entra em nenhum
+  provedor, sessões caem na hora; a própria conta → `409`); `PUT /{id}/password` com `{"password"}` → `204`
+  troca a senha de qualquer conta e encerra as sessões. Conta inexistente → `404`.
+- `PATCH /api/v1/platform/tenants/{id}` com `{"name"}` e/ou `{"active"}` → `200`. Desativado, os membros
+  perdem o acesso na hora.
+- O dono da plataforma sem provedor não lê a rede (`403`); para documentar uma rede, ele precisa ser
+  membro de um provedor.
 
 **Dono:** cada caixa, cabo, OLT e cliente tem um criador. Só ele altera ou apaga o elemento e
 os filhos dele; outros usuários leem normalmente. Ligações entre fibras podem ser mudadas por
@@ -86,8 +129,10 @@ OLT ── porta PON ──(ponta A)── fibra ──(ponta B)──┐
   pode estar numa ligação por vez.
 - **Caixa**: `CTO`, `CEO` ou `DIO`. `trayCapacity` limita as bandejas. Numa CTO,
   `powerCapacity` é o número máximo de **portas de atendimento** (numeradas de 1 até esse valor).
-- **Splitter**: porta 1 é a entrada; as portas 2..N+1 são as saídas. Numa CTO, criar um
-  splitter gera por padrão uma porta de atendimento por saída (`createServicePorts`).
+- **Splitter**: porta 1 é a entrada; as portas 2..N+1 são as saídas. Numa CTO, o splitter é por
+  padrão **conectorizado** (`connectorized: true`): cada saída vira uma porta de atendimento e não
+  recebe fibra. Envie `"connectorized": false` para fundir fibras nas saídas. O campo vem sempre na
+  resposta e não muda depois de criado (`createServicePorts`, o nome antigo, só vale sem ele).
 - **Porta de atendimento** (só em CTO): onde o drop do cliente é conectado. É alimentada por
   **uma** saída de splitter da mesma caixa **ou** por uma ponta de fibra.
 - **Cliente**: ligado a uma porta de atendimento livre e com fonte óptica. Tem situação
@@ -229,6 +274,33 @@ GeoJSON espera `[lng, lat]`: converta com cuidado (pontos no oceano costumam ser
 **Tipos TypeScript.** Gere os modelos a partir da especificação em vez de escrevê-los à mão, por
 exemplo: `npx openapi-typescript http://localhost:8080/v3/api-docs -o src/api/schema.d.ts`.
 
+## Demonstração (sem cadastro)
+
+Pública (sem token) e **desligada por padrão**: só existe com `DEMO_ENABLED=true` no servidor.
+
+- `GET /api/v1/demo` → `200` `{"enabled": true|false}`. Serve para o front decidir se mostra o botão
+  "Experimentar sem cadastro".
+- `POST /api/v1/demo/sessions` (sem corpo) → `200` **igual ao login**: `{"accessToken", "expiresIn"}` e o
+  cookie `geofiber_refresh`. Cria um provedor de demonstração (`kind` `SANDBOX`, nome "Demonstração") que
+  vale **24 h**, com uma rede de exemplo e um visitante `ADMIN` (`visitante-<8 hex>@demo.geofiber`). Cada
+  visitante vê só o próprio sandbox, e os dados são apagados depois que vencem (limpeza a cada hora).
+- **Começar de novo:** o mesmo `POST` com `Authorization: Bearer <token do visitante>` abre uma nova
+  demonstração e, depois que ela abriu, **apaga a anterior** (não espera vencer e libera a vaga). Com token de
+  um provedor de verdade, ou sem token, nada é apagado.
+
+| Status | Quando |
+|---|---|
+| `404` | Demonstração desligada (`DEMO_ENABLED` não é `true`). |
+| `429` | Mais de 5 demonstrações na última hora do mesmo endereço: "Muitas demonstrações abertas deste endereço. Espere uma hora e tente de novo." |
+| `503` | Já há 50 demonstrações ativas: "A demonstração está cheia agora. Tente de novo mais tarde." |
+
+**Para o frontend:** chame `GET /demo` ao abrir a tela de entrada; com `enabled: true`, mostre o botão e,
+ao clicar, `POST /demo/sessions` com `credentials: 'include'`, guarde o `accessToken` em memória e recarregue
+o app, como depois de um login. O provedor da sessão aparece em `/auth/me` com `kind: "SANDBOX"` e
+`expiresAt` (use para a faixa "os dados somem em N h"). Vencida a demonstração, o próximo pedido responde
+`401` e o refresh também falha: leve a pessoa à tela de entrada. Não mostre o texto `SANDBOX` na tela.
+O limite por endereço depende do IP real: atrás de proxy, `server.forward-headers-strategy=native`.
+
 ## Importação de rede (KML/KMZ)
 
 `POST /api/v1/imports/network` recebe uma lista pronta, já lida e agrupada pelo front. O backend
@@ -279,19 +351,23 @@ Erros: `404` para item inicial inexistente; `400` para `kind` ou `direction` inv
 
 ## Impacto de manutenção
 
-Para um cabo, uma caixa ou uma OLT, lista os clientes que dependem dele e as caixas e OLTs no caminho
-deles. Só leitura, sem parâmetros.
+Para um cabo, uma caixa, uma OLT ou uma porta PON, lista os clientes que dependem dele, as caixas e OLTs
+no caminho deles e os cabos que levam o sinal até eles. Só leitura, sem parâmetros.
 
 - `GET /api/v1/impact/cables/{id}`
 - `GET /api/v1/impact/boxes/{id}`
 - `GET /api/v1/impact/olts/{id}`
+- `GET /api/v1/impact/olt-ports/{id}` (porta PON; `label` como "OLT-1 · placa 1 · porta 3")
 
 Resposta `200`:
 
-- `target`: `kind` (`CABLE`, `BOX` ou `OLT`), `id`, `label` e `coordinates` (traçado para cabo, um ponto
-  para caixa e OLT).
-- `totals`: `customers`, `boxes` e `olts` exatos, mesmo quando a lista foi cortada. Caixas e OLTs
-  excluem o próprio alvo.
+- `target`: `kind` (`CABLE`, `BOX`, `OLT` ou `OLT_PORT`), `id`, `label` e `coordinates` (traçado para
+  cabo, um ponto para caixa e OLT; a porta PON usa o ponto da OLT).
+- `totals`: `customers`, `boxes`, `olts` e `cables` exatos, mesmo quando a lista foi cortada. Caixas e
+  OLTs excluem o próprio alvo (a porta PON exclui a OLT dela).
+- `cables`: cabos entre o alvo e os clientes, por nome, com `id`, `label` e `coordinates` (traçado). Para
+  cabo e caixa, só os que ficam do lado dos clientes (o cabo alvo não entra); para OLT e porta PON, todos
+  os do caminho.
 - `boxes`: caixas do caminho dos clientes, por nome. Cada uma traz os seus clientes afetados.
 - `olts`: OLTs do caminho, exceto a própria.
 - `truncated`: `true` quando há mais de 2000 clientes afetados; a lista mostra os 2000 primeiros por nome.
@@ -333,6 +409,7 @@ Principais `409`:
 | `Fiber is BROKEN and cannot be connected` | Fibra marcada como rompida ou reservada. |
 | `Cable still has fibers connected at a detached element` | Tentativa de tirar da lista um elemento onde o cabo ainda tem ligações. |
 | `Splitter port already feeds a service port` | Saída de splitter já alimenta uma porta de atendimento. |
+| `Connectorized splitter outputs do not take fibers` | Saída de splitter conectorizado não recebe fibra. |
 | `Service port has no optical source` / `Service port is not available` | Cliente em porta sem fonte, ocupada ou reservada. |
 | `A cancelled customer cannot use a service port` | Cliente cancelado não pode ser ligado a uma porta. |
 | `Tray N is full` | Bandeja sem posição livre. |

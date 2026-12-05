@@ -148,9 +148,11 @@ class ImpactIT extends IntegrationTest {
             n.wiring.linkSplitterInput(ctos[k], splitterId(splitter), inputPort(splitter), fibers[k]);
         }
         jdbc.update("""
-            INSERT INTO customer (id, name, contract_code, geom, status, service_port_id)
-            SELECT gen_random_uuid(), 'Cliente ' || rn, 'C-' || rn, ST_SetSRID(ST_MakePoint(-46.6, -23.5), 4326), 'ACTIVE', id
-            FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM service_port WHERE splitter_port_id IS NOT NULL) sp
+            INSERT INTO customer (id, name, contract_code, geom, status, service_port_id, tenant_id)
+            SELECT gen_random_uuid(), 'Cliente ' || rn, 'C-' || rn, ST_SetSRID(ST_MakePoint(-46.6, -23.5), 4326), 'ACTIVE', id,
+                   tenant_id
+            FROM (SELECT id, tenant_id, row_number() OVER (ORDER BY id) AS rn FROM service_port
+                  WHERE splitter_port_id IS NOT NULL) sp
             WHERE rn <= 2001
             """);
 
@@ -191,6 +193,69 @@ class ImpactIT extends IntegrationTest {
 
         fx.getJson(API + "/impact/boxes/nao-e-uuid", 400);
         fx.getJson(API + "/impact/olts/nao-e-uuid", 400);
+    }
+
+    // ---------- 11. Cabos afetados: só os que ficam entre o alvo e os clientes ----------
+
+    @Test
+    void affectedCablesAreTheOnesBetweenTargetAndCustomers() {
+        Network n = new Network();
+        n.cableWithTwoCustomersInCto();
+        n.feedThroughCeoConnector();
+        n.feedToOlt();
+
+        String feedJson = fx.getJson(API + "/impact/cables/" + n.feed, 200);
+        assertEquals(List.of("CABO-DIST"), JsonPath.read(feedJson, "$.cables[*].label"));
+        assertEquals(1, JsonPath.<Integer>read(feedJson, "$.totals.cables"));
+        assertEquals(n.dist.toString(), JsonPath.read(feedJson, "$.cables[0].id"));
+        assertEquals(2, JsonPath.<List<?>>read(feedJson, "$.cables[0].coordinates").size());
+
+        String distJson = fx.getJson(API + "/impact/cables/" + n.dist, 200);
+        assertEquals(List.of(), JsonPath.read(distJson, "$.cables"));
+        assertEquals(0, JsonPath.<Integer>read(distJson, "$.totals.cables"));
+
+        String ceoJson = fx.getJson(API + "/impact/boxes/" + n.ceo, 200);
+        assertEquals(List.of("CABO-DIST"), JsonPath.read(ceoJson, "$.cables[*].label"));
+
+        String ctoJson = fx.getJson(API + "/impact/boxes/" + n.cto, 200);
+        assertEquals(List.of(), JsonPath.read(ctoJson, "$.cables"));
+
+        String oltJson = fx.getJson(API + "/impact/olts/" + n.olt, 200);
+        assertEquals(List.of("CABO-DIST", "CABO-FEED"), JsonPath.read(oltJson, "$.cables[*].label"));
+        assertEquals(2, JsonPath.<Integer>read(oltJson, "$.totals.cables"));
+    }
+
+    // ---------- 12. Porta PON da OLT ----------
+
+    @Test
+    void oltPortImpactListsTheCustomersOfThatPortOnly() {
+        Network n = new Network();
+        n.cableWithTwoCustomersInCto();
+        n.feedThroughCeoConnector();
+        n.feedToOlt();
+        UUID otherPort = fx.oltPort(n.olt, 1, 4);
+
+        String json = fx.getJson(API + "/impact/olt-ports/" + n.oltPort, 200);
+
+        assertEquals("OLT_PORT", JsonPath.read(json, "$.target.kind"));
+        assertEquals(n.oltPort.toString(), JsonPath.read(json, "$.target.id"));
+        assertEquals("OLT-1 · placa 1 · porta 3", JsonPath.read(json, "$.target.label"));
+        assertEquals(1, JsonPath.<List<?>>read(json, "$.target.coordinates").size());
+        assertEquals(2, JsonPath.<Integer>read(json, "$.totals.customers"));
+        assertEquals(List.of("CEO-01", "CTO-A"), JsonPath.read(json, "$.boxes[*].label"));
+        assertEquals(List.of("CABO-DIST", "CABO-FEED"), JsonPath.read(json, "$.cables[*].label"));
+        assertEquals(List.of(), JsonPath.read(json, "$.olts"));
+
+        String other = fx.getJson(API + "/impact/olt-ports/" + otherPort, 200);
+        assertEquals(0, JsonPath.<Integer>read(other, "$.totals.customers"));
+        assertEquals(List.of(), JsonPath.read(other, "$.cables"));
+    }
+
+    @Test
+    void unknownOltPortIsNotFound() {
+        String missing = fx.getJson(API + "/impact/olt-ports/" + UUID.randomUUID(), 404);
+        assertEquals("OLT port not found", JsonPath.read(missing, "$.detail"));
+        fx.getJson(API + "/impact/olt-ports/nao-e-uuid", 400);
     }
 
     // ================= rede de teste =================

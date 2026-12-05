@@ -137,11 +137,17 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
 ### 3.6 Splitters
 - **RN-22** A porta 1 é a entrada; as portas 2..N+1 são as saídas (N = razão).
 - **RN-23** A razão é imutável: `400 "Splitter ratio cannot be changed"`. Só `balanced` é editável.
-- **RN-24** Numa CTO, criar um splitter gera por padrão uma porta de atendimento por saída
-  (`createServicePorts`, padrão `true` em CTO e `false` nas demais), numeradas após a maior
-  existente. Se não couberem em `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`.
+- **RN-24** Splitter **conectorizado** (`connectorized`, só em CTO; padrão `true` em CTO e `false` nas
+  demais) gera uma porta de atendimento por saída, numeradas após a maior existente. Se não couberem em
+  `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`. Fora de CTO:
+  `400 "Only CTO boxes have service ports"`. Sem `connectorized` no pedido, vale o antigo
+  `createServicePorts` (mesmo padrão); com ele, `createServicePorts` é ignorado. Fixo depois de criado (o
+  `PUT` ignora o campo). A resposta sempre traz `connectorized`; na migração V13, splitters antigos ficaram
+  conectorizados se alguma saída alimentava uma porta de atendimento.
 - **RN-25** Saída que alimenta uma porta de atendimento não recebe fibra:
-  `409 "Splitter port already feeds a service port"`.
+  `409 "Splitter port already feeds a service port"`. Saída de splitter conectorizado também não, mesmo
+  sem porta de atendimento (ex.: a porta foi excluída): `409 "Connectorized splitter outputs do not take
+  fibers"`. A entrada recebe fibra normalmente.
 
 ### 3.7 Portas de atendimento (só em CTO)
 - **RN-26** Existem apenas em CTO: `400 "Only CTO boxes have service ports"`. Uma CTO com portas
@@ -195,6 +201,30 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 | Porta PON | — | `"OLT port is connected"` |
 | Porta de atendimento | RN-29 | RN-30 |
 
+### 3.11 Demonstração
+- **RN-38** Com `DEMO_ENABLED=true`, qualquer visitante abre uma demonstração sem cadastro
+  (`POST /demo/sessions`): um provedor `SANDBOX` chamado "Demonstração", com `expires_at` = agora + **24 h**,
+  um visitante `visitante-<8 hex>@demo.geofiber` (nome "Visitante", senha aleatória que ninguém conhece,
+  papel `ADMIN`) e uma rede de exemplo pronta (OLT, caixas, cabos, fibras, emendas, splitters e clientes).
+  A resposta é a do login (access token + cookie de refresh). Desligada → `404`.
+- **RN-39** Limites: **5 demonstrações por endereço por hora** → `429 "Muitas demonstrações abertas deste
+  endereço. Espere uma hora e tente de novo."`; **50 demonstrações ativas** (não vencidas) →
+  `503 "A demonstração está cheia agora. Tente de novo mais tarde."`.
+- **RN-40** O sandbox vencido deixa de valer na hora (o filtro JWT responde `401`, RT-16) e é apagado pela
+  limpeza (RT-19). Cada visitante só enxerga o próprio sandbox (RT-16). Em demonstração não se cadastra
+  e-mail que já existe (RT-17).
+- **RN-41** Conta criada numa demonstração não vira conta de provedor de verdade: cadastrar num provedor
+  `STANDARD` (por `/users`, pela equipe da plataforma ou ao criar provedor) um e-mail que já existe, mas que
+  não tem vínculo com nenhum provedor `STANDARD` (só demonstrações ou nenhum) e não é dono da plataforma →
+  `409 "Este e-mail é de uma conta de demonstração. Use outro e-mail."`. Sem isso, um visitante anônimo
+  cadastraria no sandbox o e-mail de outra pessoa com uma senha que ele conhece e tomaria a conta quando um
+  provedor a vinculasse (o vínculo mantém a senha). Quem já está num provedor de verdade continua sendo só
+  vinculado.
+- **RN-42** "Começar de novo": `POST /demo/sessions` com o token de um visitante (provedor atual `SANDBOX`, do
+  qual ele é membro) abre a nova demonstração e, **depois** que ela abriu, apaga a anterior (RT-19
+  `DemoCleanup.remove`; uma falha nisso só é registrada e não derruba a nova sessão). Sem token ou com token
+  de provedor `STANDARD`: nada é apagado.
+
 ---
 
 ## 4. Requisitos técnicos
@@ -209,8 +239,10 @@ cabo e as portas de atendimento geradas por um splitter excluído.
     (`ConstraintMessages`) ou genérica.
   - 500 para erro inesperado, sem expor detalhes internos.
   - O `detail` é em inglês; mensagens de validação seguem `Accept-Language`.
-- **RT-03 Persistência:** schema evolui só por migrações Flyway (V1–V7); migrações aplicadas nunca
-  são editadas. Hibernate em `ddl-auto=validate`; `open-in-view=false`.
+- **RT-03 Persistência:** schema evolui só por migrações Flyway (V1–V12); migrações aplicadas nunca
+  são editadas. Hibernate em `ddl-auto=validate`; `open-in-view=false`. Migração que altera tabela com
+  dados não faz `UPDATE` seguido de `ALTER TABLE` em `fiber`/`fiber_termination` (os triggers adiados
+  ficam pendentes e o `ALTER` falha); `TenantMigrationUpgradeIT` migra um banco V10 com rede até a atual.
 - **RT-04 Integridade no banco** (além do serviço): unicidades de numeração, CHECKs de enums e de
   "uma única porta por ponta", trigger diferido de duas pontas por fibra, trigger de fonte única
   da porta de atendimento, `termination_a_id < termination_b_id` em `optical_connection`.
@@ -254,11 +286,14 @@ cabo e as portas de atendimento geradas por um splitter excluído.
     caminho e como `FREE` no resumo (não é quebra de rede).
   - Posição de quebra: o equipamento onde a ponta está ligada; ponta sem ligação usa o elemento de
     início (A) ou de fim (B) do cabo.
-- **RT-13 Impacto de manutenção** (`GET /impact/cables/{id}`, `/impact/boxes/{id}`, `/impact/olts/{id}`):
-  só leitura. Um cliente depende do item quando o caminho UPSTREAM dele (o mesmo do RT-12) passa por
-  ele: cabo pelo trecho de fibra; caixa por qualquer elemento dentro dela (incluindo a porta de
-  atendimento do cliente); OLT pela porta PON. Cliente cancelado não conta. Sem rota alternativa.
-  Um cliente conta uma vez. `totals` são exatos; a lista de clientes para em 2000 (`truncated`).
+- **RT-13 Impacto de manutenção** (`GET /impact/cables/{id}`, `/impact/boxes/{id}`, `/impact/olts/{id}`,
+  `/impact/olt-ports/{id}`): só leitura. Um cliente depende do item quando o caminho UPSTREAM dele (o
+  mesmo do RT-12) passa por ele: cabo pelo trecho de fibra; caixa por qualquer elemento dentro dela
+  (incluindo a porta de atendimento do cliente); OLT por qualquer porta PON; porta PON por ela mesma.
+  Cliente cancelado não conta. Sem rota alternativa. Um cliente conta uma vez. `totals` são exatos; a
+  lista de clientes para em 2000 (`truncated`). **Cabos afetados** (`cables`, com o traçado): os que
+  ficam entre o alvo e os clientes, na ordem do caminho — para cabo e caixa, só os atravessados antes de
+  chegar ao alvo (o próprio cabo alvo não entra); para OLT e porta PON, todos os do caminho.
 - **RT-14 Autenticação e papéis** (`/api/v1/auth/*`, `/api/v1/users/*`): access token JWT (HS256,
   15 min) no header `Authorization: Bearer`. Refresh token opaco de 14 dias em cookie
   `geofiber_refresh` (HttpOnly, Secure, SameSite=Strict, Path=/api/v1/auth); no banco fica só o
@@ -281,6 +316,60 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   porta. Leitura é aberta a qualquer usuário autenticado. Administrador não ganha permissão sobre
   elementos de outras pessoas. Elementos existentes antes da migração ficam com o primeiro
   administrador. O importador de rede exige dono para mover ou remodelar elementos já existentes.
+- **RT-16 Vários provedores (multi-tenant)**: cada provedor (`tenant`) tem a própria rede; as 16
+  tabelas de rede têm `tenant_id`. Um usuário pode estar em vários provedores (`tenant_membership`, com
+  papel ADMIN/MEMBER e situação **por provedor**). O token leva `tid` (provedor), `role` (papel nele) e
+  `pa` (dono da plataforma). Isolamento em duas barreiras:
+  1. Hibernate `@TenantId` (`TenantOwnedEntity`): toda consulta JPA filtra e todo insert grava o
+     provedor do `TenantContext` (preenchido pelo filtro JWT).
+  2. Row Level Security no PostgreSQL (V12): `TenantAwareTransactionManager` roda
+     `set_config('app.tenant_id', …, true)` e `SET LOCAL ROLE geofiber_tenant` no início de cada
+     transação (local à transação, compatível com o pooler de sessão). Política
+     `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`, com `FORCE`; sem provedor
+     na transação, nada aparece. SQL nativo também é filtrado.
+  - O filtro confere a cada requisição: usuário ativo, vínculo ativo, provedor ativo, demonstração não
+    vencida e papel igual ao do token (mudar o papel invalida o token antigo). Senão, `401`.
+  - Recurso de outro provedor responde `404` (nunca `403`), também ao ligar ids de outro provedor.
+  - Login sem `tenantId` entra no último provedor usado; sem ele, no primeiro por nome. Usuário sem
+    provedor ativo: `403`. `POST /auth/switch-tenant` troca de provedor (novo access + refresh; o
+    refresh antigo é revogado). `GET /auth/me` devolve a pessoa, o provedor atual e os provedores dela.
+  - O código de contrato do cliente é único **por provedor** (`uq_customer_tenant_contract`).
+  - Os dados existentes antes da V11 foram para o provedor inicial "Provedor principal"
+    (`7e9a4c1e-0d6b-4c7f-9a51-3f2a1b000001`); `ADMIN_EMAIL` vira dono da plataforma.
+- **RT-17 Usuários do provedor e dono da plataforma**:
+  - `/users` lista e altera só os vínculos do provedor atual. Cadastrar e-mail que já existe (em outro
+    provedor) só cria o vínculo, sem mudar nome nem senha (`existingUser: true`); já membro → `409`;
+    numa demonstração (SANDBOX) → `409`; num provedor STANDARD, conta que só está em demonstrações
+    (RN-41) → `409` (`UserService.addMember`, vale também para `/platform/...`).
+  - Desativar e mudar o papel valem só para o vínculo deste provedor; não valem para a própria conta
+    (`409`). O acesso cai na hora porque o filtro e o refresh conferem o vínculo; os refresh tokens não
+    são revogados (reapresentar um revogado derrubaria as sessões da pessoa nos outros provedores).
+  - Redefinir a senha de quem também está em outro provedor: `409 "Este usuário também trabalha para
+    outro provedor; só ele pode trocar a própria senha."`.
+  - `/platform/tenants` (só `ROLE_PLATFORM`, conferido no banco a cada requisição): lista com contagem
+    de membros e de elementos (OLTs + caixas + cabos + clientes), cria provedor com o primeiro
+    administrador, resumo de um provedor, renomeia, ativa e desativa. `/platform/tenants/{id}/members`: a
+    equipe de qualquer provedor com as regras de `/users` (`PlatformMemberController`; desativar = remover).
+    `/platform/users`: todas as contas com os vínculos (duas consultas), bloquear/desbloquear a conta
+    inteira (`app_user.active`, revoga as sessões; a própria → 409) e trocar a senha de qualquer conta. O dono da plataforma **não** lê a rede dos provedores
+    (token sem `tid` não passa de `/auth/me` e `/platform/**`).
+- **RT-18 Semeadura da demonstração** (`services/demo`): `DemoService.start` confere os limites, cria o
+  provedor SANDBOX e o visitante (cada passo na própria transação, porque o RLS liga no começo da
+  transação conforme o `TenantContext`) e então roda o `DemoNetworkSeeder` **pelos services de sempre**,
+  sob `TenantContext`/`SecurityContext` do visitante: a rede nasce com as mesmas regras e validações da
+  API e com o visitante como criador (RT-15), então ele edita tudo. Se a semeadura falha, o provedor e o
+  visitante são apagados e o erro sobe (`500`). `DemoSessionLimiter` guarda as aberturas por endereço em
+  memória (janela deslizante de 1 h, por instância): com várias instâncias o limite vale por instância.
+  Atrás de proxy reverso, `server.forward-headers-strategy=native` para usar o IP do cliente (como no login).
+  `AuthService.issueFor` emite os tokens e `AuthCookies` monta o cookie, iguais aos do login.
+  A rota é pública, mas o filtro JWT ainda autentica um Bearer válido: o controller lê o usuário por
+  `CurrentUserProvider.find()` (vazio sem token) e, se o provedor atual dele é `SANDBOX` e ele é membro,
+  `DemoService` apaga esse sandbox depois de emitir a nova sessão (RN-42).
+- **RT-19 Limpeza da demonstração** (`DemoCleanup`, `@Scheduled` a cada hora, primeira execução 5 min
+  depois da subida; `config/SchedulingConfig`): apaga só provedores `SANDBOX` vencidos, um por transação
+  (uma falha é registrada e não impede os outros). A rede, os vínculos e os refresh tokens saem por
+  `ON DELETE CASCADE`; depois saem os usuários sem vínculo com nenhum outro provedor (dono da
+  plataforma nunca). Sem migração: `tenant.kind` e `expires_at` já existiam (V11).
 
 ---
 
@@ -294,8 +383,8 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 - Numeração "maior + 1" e o trigger de fonte única não são protegidos contra requisições
   simultâneas (conflitos de numeração viram 409 pelas constraints).
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.
-- Sem limite de tentativas no login. O access token não é revogado ao desativar um usuário
-  (vale até 15 min).
+- Um usuário em vários provedores tem uma só senha; só ele a troca (ainda não há "trocar a própria
+  senha" nem "esqueci a senha").
 
 ## 6. Referências
 

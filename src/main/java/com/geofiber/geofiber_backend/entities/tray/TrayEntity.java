@@ -1,5 +1,7 @@
 package com.geofiber.geofiber_backend.entities.tray;
 
+import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
+
 import com.geofiber.geofiber_backend.entities.box.BoxAssetEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -24,7 +26,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class TrayEntity {
+public class TrayEntity extends TenantOwnedEntity {
     //Bandeja
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

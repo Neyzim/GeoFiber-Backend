@@ -1,8 +1,8 @@
 package com.geofiber.geofiber_backend.security;
 
 import com.geofiber.geofiber_backend.enums.user.UserRoleEnum;
-import com.geofiber.geofiber_backend.services.auth.UserService;
 import com.geofiber.geofiber_backend.support.IntegrationTest;
+import com.geofiber.geofiber_backend.support.NetworkFixtures;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,76 +14,91 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.util.UUID;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Dono de um elemento é o único que o altera ou apaga. Os outros leem. */
-class OwnershipWriteIT extends IntegrationTest {
+/** A rede é do provedor: qualquer técnico ou administrador altera o que outra pessoa criou (RT-15). */
+class SharedNetworkWriteIT extends IntegrationTest {
     private static final String LOCATION = "{\"longitude\":-46.62,\"latitude\":-23.54}";
     private static final String LINE = "[{\"longitude\":-46.63,\"latitude\":-23.55},{\"longitude\":-46.62,\"latitude\":-23.54}]";
 
     @Autowired
-    private UserService userService;
-
-    @Autowired
-    private JwtService jwtService;
-
-    @Autowired
     private MockMvc mockMvc;
 
+    private UUID ownerId;
     private String ownerToken;
     private String otherToken;
 
     @BeforeEach
     void twoMembers() {
-        UUID owner = newUser("Dona", "dona@teste.com", "senha-dona-123", tenantId, UserRoleEnum.MEMBER);
+        ownerId = newUser("Dona", "dona@teste.com", "senha-dona-123", tenantId, UserRoleEnum.MEMBER);
         UUID other = newUser("Outra", "outra@teste.com", "senha-outra-123", tenantId, UserRoleEnum.MEMBER);
-        ownerToken = tokenFor(owner, tenantId, UserRoleEnum.MEMBER);
+        ownerToken = tokenFor(ownerId, tenantId, UserRoleEnum.MEMBER);
         otherToken = tokenFor(other, tenantId, UserRoleEnum.MEMBER);
     }
 
     @Test
-    void otherMemberCannotUpdateOrDeleteBox() throws Exception {
+    void otherMemberUpdatesAndDeletesBox() throws Exception {
         UUID box = boxOf(ownerToken, "CTO-DONA");
 
         send(HttpMethod.PUT, "/api/v1/boxes/" + box, otherToken, boxBody("CTO-ALTERADA"))
-            .andExpect(status().isForbidden());
+            .andExpect(status().isOk());
         send(HttpMethod.DELETE, "/api/v1/boxes/" + box, otherToken, null)
-            .andExpect(status().isForbidden());
+            .andExpect(status().isNoContent());
     }
 
     @Test
-    void otherMemberCanReadBox() throws Exception {
-        UUID box = boxOf(ownerToken, "CTO-LEITURA");
-
-        mockMvc.perform(get("/api/v1/boxes/" + box).header("Authorization", "Bearer " + otherToken))
-            .andExpect(status().isOk());
-    }
-
-    @Test
-    void ownerCanUpdateOwnBox() throws Exception {
-        UUID box = boxOf(ownerToken, "CTO-PROPRIA");
-
-        send(HttpMethod.PUT, "/api/v1/boxes/" + box, ownerToken, boxBody("CTO-PROPRIA-2"))
-            .andExpect(status().isOk());
-    }
-
-    @Test
-    void otherMemberCannotDeleteCable() throws Exception {
+    void otherMemberDeletesCable() throws Exception {
         UUID cable = cableOf(ownerToken);
 
         send(HttpMethod.DELETE, "/api/v1/cables/" + cable, otherToken, null)
-            .andExpect(status().isForbidden());
+            .andExpect(status().isNoContent());
     }
 
     @Test
-    void otherMemberCannotAddChildToBoxTheyDoNotOwn() throws Exception {
+    void otherMemberAddsTrayToBox() throws Exception {
         UUID box = boxOf(ownerToken, "CTO-FILHOS");
 
         send(HttpMethod.POST, "/api/v1/boxes/" + box + "/trays", otherToken,
             "{\"trayNumber\":1,\"capacity\":12}")
-            .andExpect(status().isForbidden());
+            .andExpect(status().isCreated());
+    }
+
+    @Test
+    void adminEditsMemberBox() throws Exception {
+        UUID box = boxOf(ownerToken, "CTO-DA-DONA");
+
+        send(HttpMethod.PUT, "/api/v1/boxes/" + box, token, boxBody("CTO-DO-ADMIN"))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void memberEditsBoxOfDeactivatedUser() throws Exception {
+        UUID box = boxOf(ownerToken, "CTO-DE-QUEM-SAIU");
+        send(HttpMethod.PATCH, "/api/v1/users/" + ownerId + "/active", token, "{\"active\":false}")
+            .andExpect(status().isOk());
+
+        send(HttpMethod.PUT, "/api/v1/boxes/" + box, otherToken, boxBody("CTO-ASSUMIDA"))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void otherMemberSplicesCablesTheyDidNotCreate() throws Exception {
+        NetworkFixtures fx = new NetworkFixtures(mockMvc, ownerToken);
+        UUID ceo = fx.box("CEO", null, 1);
+        fx.tray(ceo, 1, 12);
+        UUID input = fiberOfAttachedCable(fx, ceo);
+        UUID output = fiberOfAttachedCable(fx, ceo);
+
+        send(HttpMethod.POST, "/api/v1/boxes/" + ceo + "/splices", otherToken,
+            "{\"trayNumber\":1,\"inputFiberId\":\"" + input + "\",\"outputFiberId\":\"" + output + "\"}")
+            .andExpect(status().isCreated());
+    }
+
+    private static UUID fiberOfAttachedCable(NetworkFixtures fx, UUID box) {
+        UUID cable = fx.cable(12);
+        fx.attachToBox(cable, box);
+        return fx.fiber(fx.tube(cable, 1, 12), 1, 1);
     }
 
     private UUID boxOf(String token, String name) throws Exception {

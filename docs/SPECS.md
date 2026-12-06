@@ -1,33 +1,36 @@
-# GeoFiber Backend — Especificação (Fase 1)
+# GeoFiber Backend — Especificação
 
-Especificação funcional do backend tal como implementado ao fim da Fase 1. Define **o que** o
-sistema faz e **quais regras** garante. A referência de cada endpoint (payloads e respostas)
-fica no Swagger (`/swagger-ui.html`) e o guia de uso no [`API.md`](../API.md).
+Define **o que** o sistema faz e **quais regras** garante. Convenção: **RN** = regra de negócio, **RT** =
+requisito técnico. Mensagens entre aspas são o `detail` exato devolvido pela API.
 
-- **Status:** Fase 1 concluída (base técnica e domínio).
-- **Stack:** Java 17, Spring Boot 4.1, Spring Data JPA / Hibernate 7, PostgreSQL 16 + PostGIS 3.4,
-  Flyway, springdoc-openapi 3.2, Testcontainers.
+| Assunto | Onde |
+|---|---|
+| Payloads e respostas de cada endpoint | Swagger (`/swagger-ui.html`, com `API_DOCS_ENABLED=true`) |
+| Guia para quem consome a API | [`API.md`](API.md) |
+| Como o código está organizado | [`ARQUITETURA.md`](ARQUITETURA.md) |
+| Colocar no ar | [`PUBLICAR.md`](PUBLICAR.md) |
+
 - **Projeto open source**: a API não assume dados fictícios do frontend; toda a rede é cadastrada
   e persistida por ela.
-
-Convenção: **RN** = regra de negócio, **RT** = requisito técnico. Mensagens entre aspas são o
-`detail` exato devolvido pela API.
 
 ---
 
 ## 1. Escopo
 
-### 1.1 Dentro da Fase 1
+### 1.1 O que o backend faz
 - Cadastro completo (criar, listar, buscar, editar, excluir) de OLTs, portas PON, cabos, tubos,
   fibras, caixas (CTO/CEO/DIO), bandejas, emendas, conexões por conector, splitters, portas de
-  atendimento e clientes.
+  atendimento e clientes, com histórico de situação do cliente.
 - Ligações ópticas explícitas entre pontas de fibra e portas, com status calculados.
 - Lista ordenada dos elementos por onde cada cabo passa.
+- Leituras agregadas para o frontend (RT-10), importação de rede (RT-11), rastreio da fibra (RT-12) e
+  impacto de manutenção (RT-13).
+- Autenticação, papéis por provedor e vários provedores isolados (RT-14…RT-17); demonstração sem
+  cadastro (RT-18, RT-19).
 - Erros padronizados (ProblemDetail, RFC 9457) e documentação OpenAPI.
 - Testes de integração contra PostGIS real.
 
-### 1.2 Fora da Fase 1 (não-objetivos)
-- Autenticação, autorização e multiusuário.
+### 1.2 Fora do escopo (por enquanto)
 - Paginação e busca por área do mapa.
 - Cálculo de orçamento de potência / atenuação de ponta a ponta.
 - Validação geométrica entre o traçado do cabo e a posição das caixas.
@@ -225,6 +228,18 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   `DemoCleanup.remove`; uma falha nisso só é registrada e não derruba a nova sessão). Sem token ou com token
   de provedor `STANDARD`: nada é apagado.
 
+### 3.12 Papéis
+
+- **RN-43** O papel é por provedor (`tenant_membership.role`) e o administrador o escolhe:
+
+  | Papel | Vê a rede, rastreia, consulta impacto | Cria, altera e exclui na rede | Gerencia a equipe (`/users`) |
+  |---|---|---|---|
+  | `ADMIN` | ✓ | ✓ | ✓ |
+  | `MEMBER` | ✓ | ✓ | — |
+  | `VIEWER` | ✓ | — | — |
+
+  Qualquer `ADMIN` ou `MEMBER` altera o que outra pessoa criou, inclusive quem foi desativado (RT-15).
+
 ---
 
 ## 4. Requisitos técnicos
@@ -239,7 +254,7 @@ cabo e as portas de atendimento geradas por um splitter excluído.
     (`ConstraintMessages`) ou genérica.
   - 500 para erro inesperado, sem expor detalhes internos.
   - O `detail` é em inglês; mensagens de validação seguem `Accept-Language`.
-- **RT-03 Persistência:** schema evolui só por migrações Flyway (V1–V12); migrações aplicadas nunca
+- **RT-03 Persistência:** schema evolui só por migrações Flyway (V1 em diante); migrações aplicadas nunca
   são editadas. Hibernate em `ddl-auto=validate`; `open-in-view=false`. Migração que altera tabela com
   dados não faz `UPDATE` seguido de `ALTER TABLE` em `fiber`/`fiber_termination` (os triggers adiados
   ficam pendentes e o `ALTER` falha); `TenantMigrationUpgradeIT` migra um banco V10 com rede até a atual.
@@ -248,10 +263,10 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   da porta de atendimento, `termination_a_id < termination_b_id` em `optical_connection`.
 - **RT-05 Geometria:** PostGIS, SRID 4326 (Point para OLT/caixa/cliente, LineString para cabo).
 - **RT-06 Documentação:** OpenAPI em `/v3/api-docs` e Swagger UI em `/swagger-ui.html`, com tags e
-  resumos em português; guia em `API.md`. Desligados por padrão: só respondem com
+  resumos em português; guia em `docs/API.md`. Desligados por padrão: só respondem com
   `API_DOCS_ENABLED=true` (máquina de desenvolvimento); em produção, `404`.
 - **RT-07 Testes:** `./gradlew test`. Integração com Testcontainers (`postgis/postgis:18-3.7`),
-  tabelas truncadas após cada teste; o banco local não é tocado. 74 testes na conclusão da Fase 1.
+  tabelas truncadas após cada teste; o banco local não é tocado.
 - **RT-08 Transações:** cada operação de escrita é atômica; falha de regra no meio da operação
   desfaz tudo (ex.: splitter sem capacidade não deixa splitter nem portas).
 - **RT-09 CORS:** liberado em `/api/**` para as origens de `geofiber.cors.allowed-origins`
@@ -298,8 +313,8 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   15 min) no header `Authorization: Bearer`. Refresh token opaco de 14 dias em cookie
   `geofiber_refresh` (HttpOnly, Secure, SameSite=Strict, Path=/api/v1/auth); no banco fica só o
   SHA-256, e cada uso rotaciona o token. Reuso de refresh revogado derruba todas as sessões do
-  usuário. Login com mensagem única para e-mail inexistente e senha errada. Papéis `ADMIN` e
-  `MEMBER`; só `ADMIN` cria, desativa e redefine a senha de usuários. Desativar ou redefinir senha
+  usuário. Login com mensagem única para e-mail inexistente e senha errada. Papéis `ADMIN`,
+  `MEMBER` e `VIEWER` (RN-43); só `ADMIN` cria, desativa e redefine a senha de usuários. Desativar ou redefinir senha
   revoga as sessões de refresh; o access token atual vale até expirar (no máximo 15 min). Senha com
   pelo menos 8 caracteres. Admin não desativa a própria conta (`409`). Na primeira subida, sem
   usuários, o administrador é criado a partir de `ADMIN_EMAIL`/`ADMIN_PASSWORD`/`ADMIN_NAME`.
@@ -308,17 +323,16 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   (segundos) e `detail` "Muitas tentativas de entrar. Espere 15 minutos e tente de novo.". Login
   certo zera a contagem. Atrás de proxy reverso, `server.forward-headers-strategy=native` para usar o
   IP do cliente.
-- **RT-15 Dono por criador**: caixa, cabo, OLT e cliente guardam o criador (`created_by`). Só o
-  dono altera ou apaga o elemento (`403 "Só o criador pode alterar este elemento."`); filhos
-  (tubos, fibras, bandejas, portas, splitters, anexos, emendas) seguem o dono do pai. Ligações entre
-  fibras (conexões e emendas) podem ser criadas ou desfeitas por qualquer dono dos dois cabos.
-  Ligação fibra↔porta (OLT, atendimento, saída de splitter) segue o dono da caixa ou da OLT da
-  porta. Leitura é aberta a qualquer usuário autenticado. Administrador não ganha permissão sobre
-  elementos de outras pessoas. Elementos existentes antes da migração ficam com o primeiro
-  administrador. O importador de rede exige dono para mover ou remodelar elementos já existentes.
+- **RT-15 Rede do provedor e papéis** (2026-12-05; substitui "dono por criador"): a rede é do provedor,
+  não de quem criou. Caixa, cabo, OLT e cliente continuam guardando o criador (`created_by`), só como
+  histórico. A regra fica no `SecurityConfig`, pelo método HTTP: `GET` vale para `ADMIN`, `MEMBER` e
+  `VIEWER`; `POST`/`PUT`/`PATCH`/`DELETE` só para `ADMIN` e `MEMBER` (toda leitura da rede é `GET`, inclusive
+  rastreio e impacto). `POST /auth/switch-tenant` vale para os três papéis. O `403` de um `VIEWER` nas rotas
+  da rede leva o detalhe `"Seu acesso é só para consultar a rede."` (`JsonAuthErrors`); em `/users` e
+  `/platform/**` continua `"Acesso negado."`. O importador de rede move e remodela elementos de qualquer pessoa.
 - **RT-16 Vários provedores (multi-tenant)**: cada provedor (`tenant`) tem a própria rede; as 16
   tabelas de rede têm `tenant_id`. Um usuário pode estar em vários provedores (`tenant_membership`, com
-  papel ADMIN/MEMBER e situação **por provedor**). O token leva `tid` (provedor), `role` (papel nele) e
+  papel ADMIN/MEMBER/VIEWER e situação **por provedor**). O token leva `tid` (provedor), `role` (papel nele) e
   `pa` (dono da plataforma). Isolamento em duas barreiras:
   1. Hibernate `@TenantId` (`TenantOwnedEntity`): toda consulta JPA filtra e todo insert grava o
      provedor do `TenantContext` (preenchido pelo filtro JWT).
@@ -357,7 +371,7 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   provedor SANDBOX e o visitante (cada passo na própria transação, porque o RLS liga no começo da
   transação conforme o `TenantContext`) e então roda o `DemoNetworkSeeder` **pelos services de sempre**,
   sob `TenantContext`/`SecurityContext` do visitante: a rede nasce com as mesmas regras e validações da
-  API e com o visitante como criador (RT-15), então ele edita tudo. Se a semeadura falha, o provedor e o
+  API, e o visitante é `ADMIN` do sandbox. Se a semeadura falha, o provedor e o
   visitante são apagados e o erro sobe (`500`). `DemoSessionLimiter` guarda as aberturas por endereço em
   memória (janela deslizante de 1 h, por instância): com várias instâncias o limite vale por instância.
   Atrás de proxy reverso, `server.forward-headers-strategy=native` para usar o IP do cliente (como no login).
@@ -373,7 +387,7 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 
 ---
 
-## 5. Limitações conhecidas (para fases seguintes)
+## 5. Limitações conhecidas
 
 - A migração V5 converteu clientes ligados a splitters em portas de atendimento sem checar o
   tipo da caixa nem `powerCapacity`, numerando por ordem de UUID (sem impacto: não havia dados
@@ -385,9 +399,3 @@ cabo e as portas de atendimento geradas por um splitter excluído.
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.
 - Um usuário em vários provedores tem uma só senha; só ele a troca (ainda não há "trocar a própria
   senha" nem "esqueci a senha").
-
-## 6. Referências
-
-- Design da conclusão da Fase 1: [`superpowers/specs/2026-11-19-fase1-conclusao-design.md`](superpowers/specs/2026-11-19-fase1-conclusao-design.md)
-- Plano de implementação: [`superpowers/plans/2026-11-19-fase1-conclusao.md`](superpowers/plans/2026-11-19-fase1-conclusao.md)
-- Guia da API: [`../API.md`](../API.md)

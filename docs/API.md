@@ -10,10 +10,11 @@ A referência completa de cada endpoint (campos, tipos, exemplos e respostas) fi
 |---|---|
 | Swagger UI | `http://localhost:8080/swagger-ui.html` |
 | Especificação OpenAPI (JSON) | `http://localhost:8080/v3/api-docs` |
+| Prefixo de todos os endpoints | `/api/v1` |
 
 O Swagger e o OpenAPI só respondem com `API_DOCS_ENABLED=true` no `.env` (desenvolvimento). Em
-produção, deixe a variável sem valor: as duas rotas devolvem `404`.
-| Prefixo de todos os endpoints | `/api/v1` |
+produção, deixe a variável sem valor: as duas rotas devolvem `404`. Regras de negócio (RN) e requisitos
+técnicos (RT): [`SPECS.md`](SPECS.md). Como subir o projeto: [`README.md`](../README.md).
 
 ## Autenticação
 
@@ -45,12 +46,12 @@ não o lê). A origem do front precisa estar em `CORS_ALLOWED_ORIGINS`. O cookie
 o navegador só o aceita por HTTPS (ou em `localhost`).
 
 Respostas: `401` (sem token, credenciais inválidas ou sessão expirada) e `403` (usuário sem
-permissão, ou que não é o dono do elemento).
+permissão; um `VIEWER` que tenta alterar a rede recebe o detalhe "Seu acesso é só para consultar a rede.").
 
 **Usuários do provedor (só `ADMIN` do provedor atual):**
 - `GET /api/v1/users` → `200` com os membros deste provedor (ativos e inativos), por nome. Sem senha.
   `role` e `active` são do vínculo com este provedor.
-- `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN` ou `MEMBER`) → `201` com
+- `POST /api/v1/users` com `{"name", "email", "password", "role"}` (`ADMIN`, `MEMBER` ou `VIEWER`) → `201` com
   `{"user", "existingUser"}`. Se o e-mail já tem conta (em outro provedor), só ganha o vínculo: nome e
   senha não mudam e `existingUser` é `true`. Já membro → `409`. Numa demonstração, e-mail existente → `409`.
   E-mail de uma conta que só existe em demonstrações (cadastrada por um visitante) → `409` "Este e-mail é de
@@ -84,26 +85,40 @@ permissão, ou que não é o dono do elemento).
 - O dono da plataforma sem provedor não lê a rede (`403`); para documentar uma rede, ele precisa ser
   membro de um provedor.
 
-**Dono:** cada caixa, cabo, OLT e cliente tem um criador. Só ele altera ou apaga o elemento e
-os filhos dele; outros usuários leem normalmente. Ligações entre fibras podem ser mudadas por
-qualquer dono dos dois cabos envolvidos.
+**Papéis** (por provedor): `ADMIN` lê, altera a rede e cuida da equipe; `MEMBER` lê e altera a rede;
+`VIEWER` só lê (`GET`). A rede é do provedor: qualquer `ADMIN` ou `MEMBER` altera o que outra pessoa
+criou. O criador (`created_by`) fica só como histórico.
 
 **Configuração** (variáveis de ambiente ou `.env`):
 - `GEOFIBER_JWT_SECRET`: chave de pelo menos 32 bytes. Obrigatória.
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`: usados só na primeira subida, quando não há
   usuário. Sem eles, a aplicação não sobe nessa situação.
 
-## Como rodar
+### Sessão no navegador
 
-1. Suba o PostgreSQL com PostGIS: `docker compose up -d` (usa as variáveis do `.env`).
-2. Configure a conexão por variáveis de ambiente (`DATABASE_URL`, `DATABASE_USERNAME`,
-   `DATABASE_PASSWORD`) ou pelo `.env` (`database.link`, `postgres_username`,
-   `postgres_password`). Padrão: `jdbc:postgresql://localhost:5432/geofiber`, usuário `postgres`.
-3. `./gradlew bootRun`. O Flyway aplica as migrações de `src/main/resources/db/migration` e o
-   Hibernate apenas valida o schema (não cria nem apaga tabelas).
+- **Access token só em memória** (nunca `localStorage`/`sessionStorage`). Ao abrir o app, chame
+  `POST /auth/refresh`: `200` entra, `401` mostra o login.
+- **Renovação proativa** `expiresIn − 60` s depois de cada login ou refresh.
+- **Renovação reativa:** um `401` numa chamada (fora de `/auth/*`) dispara **um único** refresh; quem
+  chegar enquanto ele está em andamento espera o mesmo. Com `200`, repita a chamada uma vez; com `401`,
+  limpe a sessão e vá ao login. Dois refreshes simultâneos com o mesmo cookie contam como reuso e o
+  backend encerra todas as sessões da pessoa.
+- **Rede caiu no refresh** não é sessão encerrada: só o `401` do refresh encerra.
+- **Conta desativada ou senha trocada:** o próximo refresh dá `401`; o access token atual ainda vale até
+  15 minutos (esperado).
+- **Duas abas:** cada uma tem o próprio access token e renova pelo cookie compartilhado; o logout numa
+  aba só aparece na outra no próximo `401`.
 
-Testes: `./gradlew test`. Os testes de integração sobem um PostGIS próprio via Testcontainers,
-então o Docker precisa estar rodando, mas o seu banco local não é tocado.
+| Status | Quando | `detail` |
+|---|---|---|
+| `401` | Sem token, token inválido ou expirado | `Autenticação necessária.` |
+| `401` | Login errado, conta desativada, refresh inválido | `Credenciais inválidas ou sessão expirada.` |
+| `403` | `VIEWER` tentando alterar a rede | `Seu acesso é só para consultar a rede.` |
+| `403` | Rota de administrador ou da plataforma sem o papel | `Acesso negado.` |
+| `409` | Desativar ou mudar o papel da própria conta | (mensagem própria) |
+| `409` | E-mail já membro deste provedor | `E-mail já cadastrado.` |
+| `400` | Senha com menos de 8 caracteres | `A senha precisa ter pelo menos 8 caracteres.` |
+| `429` | 5 logins errados em 15 min (mesmo e-mail e origem) | `Muitas tentativas de entrar. Espere 15 minutos e tente de novo.` |
 
 ## Modelo da rede
 
@@ -417,13 +432,3 @@ Principais `409`:
 | `Position N exceeds tray capacity of M` | Posição fornecida fica fora do range 1..M. |
 | `... still has ...` | Exclusão bloqueada por dependências (tubos, fibras, fusões, portas, cabos anexados). |
 | `A ... with this number already exists ...` | Número duplicado de tubo, fibra, porta ou bandeja. |
-
-## Decisões de modelagem
-
-- Nome, descrição, UUID e status de uso comuns ficam em `NetworkAssetEntity` (superclasse sem tabela).
-- A ligação de uma fibra com qualquer porta é guardada na ponta da fibra (`fiber_termination`),
-  que é a única fonte da verdade. Assim a mesma ligação nunca fica registrada em dois lugares.
-- Fusões e conexões por conector são `optical_connection` (tipo `FUSION` ou `CONNECTOR`) dentro
-  de uma caixa. A emenda acrescenta a bandeja e a posição.
-- Status e enums são gravados como texto, para os dados ficarem legíveis no PostgreSQL.
-- O schema evolui só por novas migrações Flyway. Migrações já aplicadas nunca são editadas.

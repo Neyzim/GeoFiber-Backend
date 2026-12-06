@@ -1,6 +1,6 @@
 package com.geofiber.geofiber_backend.services.box;
 
-import com.geofiber.geofiber_backend.services.common.OwnershipGuard;
+import com.geofiber.geofiber_backend.security.CurrentUserProvider;
 
 import com.geofiber.geofiber_backend.dto.box.BoxRequest;
 import com.geofiber.geofiber_backend.dto.box.BoxResponse;
@@ -33,7 +33,7 @@ public class BoxService {
     private final OpticalConnectionRepository connectionRepository;
     private final CableAttachmentRepository attachmentRepository;
 
-    private final OwnershipGuard ownership;
+    private final CurrentUserProvider currentUser;
 
     public BoxService(
         BoxRepository boxRepository,
@@ -42,9 +42,9 @@ public class BoxService {
         TrayRepository trayRepository,
         OpticalConnectionRepository connectionRepository,
         CableAttachmentRepository attachmentRepository,
-        OwnershipGuard ownership
+        CurrentUserProvider currentUser
     ) {
-        this.ownership = ownership;
+        this.currentUser = currentUser;
         this.boxRepository = boxRepository;
         this.servicePortRepository = servicePortRepository;
         this.splitterRepository = splitterRepository;
@@ -55,7 +55,7 @@ public class BoxService {
 
     public BoxResponse create(BoxRequest request) {
         BoxAssetEntity box = new BoxAssetEntity();
-        box.setCreatedBy(ownership.currentUserId());
+        box.setCreatedBy(currentUser.current().id());
         apply(box, request);
         return toResponse(boxRepository.saveAndFlush(box));
     }
@@ -72,7 +72,6 @@ public class BoxService {
 
     public BoxResponse update(UUID id, BoxRequest request) {
         BoxAssetEntity box = getBox(id);
-        ownership.requireOwner(box.getCreatedBy());
         if (box.getType() == BoxTypeEnum.CTO && request.type() != BoxTypeEnum.CTO
             && servicePortRepository.existsByBox_Id(id)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Box has service ports and must remain a CTO");
@@ -91,7 +90,6 @@ public class BoxService {
 
     public void delete(UUID id) {
         BoxAssetEntity box = getBox(id);
-        ownership.requireOwner(box.getCreatedBy());
         boolean inUse = splitterRepository.existsByBox_Id(id) || trayRepository.existsByBox_Id(id)
             || servicePortRepository.existsByBox_Id(id) || connectionRepository.existsByBox_Id(id)
             || attachmentRepository.existsByBox_Id(id);

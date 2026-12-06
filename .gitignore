@@ -43,3 +43,6 @@ out/
 .env
 /data
 data/
+
+### DOCUMENTOS DE TRABALHO (designs e planos por etapa): só locais ###
+/docs/superpowers/

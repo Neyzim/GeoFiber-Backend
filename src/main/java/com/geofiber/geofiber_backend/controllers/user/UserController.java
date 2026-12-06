@@ -66,7 +66,7 @@ public class UserController {
     }
 
     @PatchMapping("/{id}/role")
-    @Operation(summary = "Muda o papel de um membro", description = "ADMIN ou MEMBER neste provedor. Não vale para a própria conta.")
+    @Operation(summary = "Muda o papel de um membro", description = "ADMIN, MEMBER ou VIEWER neste provedor. Não vale para a própria conta.")
     public UserResponse setRole(@PathVariable UUID id, @Valid @RequestBody SetRoleRequest request) {
         AuthenticatedUser actor = currentUser.current();
         return UserResponse.from(userService.setMemberRole(actor.id(), actor.tenantId(), id, request.role()));

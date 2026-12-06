@@ -4,6 +4,7 @@ import com.geofiber.geofiber_backend.enums.user.UserRoleEnum;
 import com.geofiber.geofiber_backend.security.JwtService;
 import com.geofiber.geofiber_backend.services.auth.UserService;
 import com.geofiber.geofiber_backend.support.IntegrationTest;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -238,6 +239,46 @@ class UserAdminIT extends IntegrationTest {
 
         assertEquals("ADMIN", jdbc.queryForObject("SELECT role FROM tenant_membership WHERE user_id = ? AND tenant_id = ?",
             String.class, memberId, tenantId));
+    }
+
+    @Test
+    void adminCreatesViewer() throws Exception {
+        createUser(adminToken, "vera@teste.com", "senha-vera-123", "VIEWER")
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.user.role").value("VIEWER"));
+    }
+
+    @Test
+    void adminTurnsMemberIntoViewer() throws Exception {
+        setRole(adminToken, memberId, "VIEWER").andExpect(status().isOk()).andExpect(jsonPath("$.role").value("VIEWER"));
+
+        assertEquals("VIEWER", jdbc.queryForObject("SELECT role FROM tenant_membership WHERE user_id = ? AND tenant_id = ?",
+            String.class, memberId, tenantId));
+    }
+
+    @Test
+    void memberDemotedToViewerBecomesReadOnlyAfterRefresh() throws Exception {
+        var login = mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + MEMBER_EMAIL + "\",\"password\":\"" + MEMBER_PASSWORD + "\"}"))
+            .andExpect(status().isOk()).andReturn().getResponse();
+        String oldToken = JsonPath.read(login.getContentAsString(), "$.accessToken");
+        String setCookie = login.getHeader("Set-Cookie");
+        Cookie cookie = new Cookie("geofiber_refresh", setCookie.substring("geofiber_refresh=".length(), setCookie.indexOf(';')));
+
+        setRole(adminToken, memberId, "VIEWER").andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/boxes").header("Authorization", "Bearer " + oldToken))
+            .andExpect(status().isUnauthorized());
+        String refreshed = mockMvc.perform(post("/api/v1/auth/refresh").cookie(cookie))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String newToken = JsonPath.read(refreshed, "$.accessToken");
+        mockMvc.perform(get("/api/v1/boxes").header("Authorization", "Bearer " + newToken))
+            .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/boxes").header("Authorization", "Bearer " + newToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"CTO-X\",\"type\":\"CTO\",\"location\":{\"longitude\":-46.62,\"latitude\":-23.54}}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.detail").value("Seu acesso é só para consultar a rede."));
     }
 
     @Test

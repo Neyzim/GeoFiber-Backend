@@ -1,6 +1,5 @@
 package com.geofiber.geofiber_backend.services.splitter;
 
-import com.geofiber.geofiber_backend.services.common.OwnershipGuard;
 import com.geofiber.geofiber_backend.dto.splitter.SplitterPortResponse;
 import com.geofiber.geofiber_backend.dto.splitter.SplitterPortUpdateRequest;
 import com.geofiber.geofiber_backend.dto.splitter.SplitterRequest;
@@ -51,8 +50,6 @@ public class SplitterService {
     private final ServicePortService servicePortService;
     private final CustomerRepository customerRepository;
 
-    private final OwnershipGuard ownership;
-
     public SplitterService(
         BoxRepository boxRepository,
         SplitterRepository splitterRepository,
@@ -62,10 +59,8 @@ public class SplitterService {
         FiberTerminationService terminationService,
         CableAttachmentService cableAttachmentService,
         ServicePortService servicePortService,
-        CustomerRepository customerRepository,
-        OwnershipGuard ownership
+        CustomerRepository customerRepository
     ) {
-        this.ownership = ownership;
         this.boxRepository = boxRepository;
         this.splitterRepository = splitterRepository;
         this.splitterPortRepository = splitterPortRepository;
@@ -84,7 +79,6 @@ public class SplitterService {
      */
     public SplitterResponse create(UUID boxId, SplitterRequest request) {
         BoxAssetEntity box = boxRepository.findById(boxId).orElseThrow(notFound("Box"));
-        ownership.requireOwner(box.getCreatedBy());
         Boolean requested = request.connectorized() != null ? request.connectorized() : request.createServicePorts();
         boolean connectorized = requested == null ? box.getType() == BoxTypeEnum.CTO : requested;
         if (connectorized) {
@@ -127,7 +121,6 @@ public class SplitterService {
         if (!port.getSplitter().getId().equals(splitterId)) {
             throw notFound("Splitter port").get();
         }
-        ownership.requireOwner(port.getSplitter().getBox().getCreatedBy());
         ServicePortEntity servicePort = servicePortRepository.findBySplitterPort_Id(portId).orElse(null);
         if (servicePort != null && request.fiberId() != null) {
             throw conflict("Splitter port already feeds a service port");
@@ -156,7 +149,6 @@ public class SplitterService {
     /** Só {@code balanced} pode mudar; a razão define as portas e é imutável; {@code connectorized} é ignorado. */
     public SplitterResponse update(UUID boxId, UUID splitterId, SplitterRequest request) {
         SplitterEntity splitter = getSplitter(boxId, splitterId);
-        ownership.requireOwner(splitter.getBox().getCreatedBy());
         if (request.ratio() != splitter.getRatio()) {
             throw badRequest("Splitter ratio cannot be changed");
         }
@@ -171,7 +163,6 @@ public class SplitterService {
      */
     public void delete(UUID boxId, UUID splitterId) {
         SplitterEntity splitter = getSplitter(boxId, splitterId);
-        ownership.requireOwner(splitter.getBox().getCreatedBy());
         List<SplitterPortEntity> ports = splitterPortRepository.findAllBySplitter_Id(splitterId);
         List<UUID> portIds = ports.stream().map(SplitterPortEntity::getId).toList();
         List<ServicePortEntity> servicePorts = servicePortRepository.findAllBySplitterPort_IdIn(portIds);

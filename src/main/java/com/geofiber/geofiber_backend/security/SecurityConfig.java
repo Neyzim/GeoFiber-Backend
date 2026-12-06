@@ -5,6 +5,7 @@ import com.geofiber.geofiber_backend.repositories.user.AppUserRepository;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -47,6 +48,9 @@ public class SecurityConfig {
                 // Dono da plataforma: gestão de provedores. O token só de plataforma não alcança a rede.
                 .requestMatchers("/api/v1/platform/**").hasRole("PLATFORM")
                 .requestMatchers("/api/v1/auth/me").authenticated()
+                // Leitura para qualquer papel; escrita só para quem edita (RT-15, RN-43).
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/switch-tenant").hasAnyRole("ADMIN", "MEMBER", "VIEWER")
+                .requestMatchers(HttpMethod.GET, "/**").hasAnyRole("ADMIN", "MEMBER", "VIEWER")
                 .anyRequest().hasAnyRole("ADMIN", "MEMBER"))
             .exceptionHandling(handling -> handling
                 .authenticationEntryPoint(errors::unauthorized)

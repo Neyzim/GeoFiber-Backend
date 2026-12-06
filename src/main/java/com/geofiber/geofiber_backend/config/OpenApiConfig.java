@@ -37,7 +37,7 @@ public class OpenApiConfig {
 
                 Coordenadas em WGS 84 (longitude, latitude). A ponta A de uma fibra fica do lado da OLT \
                 e a B do lado do cliente. Toda ligação é explícita: um cabo só pode ter fibras ligadas \
-                nos elementos da sua lista (`/cables/{cableId}/attachments`). Veja também o `API.md`."""));
+                nos elementos da sua lista (`/cables/{cableId}/attachments`). Veja também o `docs/API.md`."""));
     }
 
     /** Toda operação documenta as respostas de erro padronizadas da API. */

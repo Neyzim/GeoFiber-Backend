@@ -177,16 +177,60 @@ class CrudIT extends IntegrationTest {
     }
 
     @Test
-    void deletingCableWithTubesIsRejectedAndEmptyCableDropsAttachments() {
-        UUID cable = fx.cable(12);
+    void deletingCableRemovesItsTubesFreeFibersAndAttachments() {
+        UUID cable = fx.cable(24);
         UUID box = fx.box("CTO", 8, null);
         fx.attachToBox(cable, box);
         UUID tube = fx.tube(cable, 1, 12);
+        UUID broken = fx.fiber(tube, 1, 1);
+        fx.fiber(tube, 2, 2);
+        fx.putJson(fiberUrl(tube, broken) + "/status", "{\"status\":\"BROKEN\"}", 200);
+        fx.tube(cable, 2, 12);
 
-        assertEquals("Cable still has tubes", detail(fx.delete(API + "/cables/" + cable, 409)));
-        fx.delete(tubeUrl(cable, tube), 204);
         fx.delete(API + "/cables/" + cable, 204);
+
+        fx.getJson(API + "/cables/" + cable, 404);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM cable_attachment", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM loose_tube", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM fiber", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM fiber_termination", Integer.class));
+    }
+
+    @Test
+    void deletingCableWithConnectedFiberIsRejectedAndKeepsEverything() {
+        UUID cable = fx.cable(12);
+        UUID tube = fx.tube(cable, 1, 12);
+        UUID fiber = fx.fiber(tube, 1, 1);
+        fx.fiber(tube, 2, 2);
+        connectToOlt(cable, fiber);
+
+        assertEquals("Cable has connected fibers", detail(fx.delete(API + "/cables/" + cable, 409)));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM fiber", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM loose_tube", Integer.class));
+    }
+
+    @Test
+    void deletingCableWithReservedFiberIsRejected() {
+        UUID cable = fx.cable(12);
+        UUID tube = fx.tube(cable, 1, 12);
+        UUID fiber = fx.fiber(tube, 1, 1);
+        fx.putJson(fiberUrl(tube, fiber) + "/status", "{\"status\":\"RESERVED\"}", 200);
+
+        assertEquals("Cable has reserved fibers", detail(fx.delete(API + "/cables/" + cable, 409)));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM fiber", Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM loose_tube", Integer.class));
+    }
+
+    @Test
+    void deletingCableWithFiberLinkedToPortIsRejected() {
+        UUID cable = fx.cable(12);
+        UUID tube = fx.tube(cable, 1, 12);
+        UUID fiber = fx.fiber(tube, 1, 1);
+        connectToOlt(cable, fiber);
+        jdbc.update("UPDATE fiber_termination SET status = 'AVAILABLE' WHERE fiber_id = ?", fiber);
+
+        assertEquals("Cable has connected fibers", detail(fx.delete(API + "/cables/" + cable, 409)));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM fiber", Integer.class));
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.geofiber.geofiber_backend.enums.tenant.TenantKindEnum;
 import com.geofiber.geofiber_backend.repositories.tenant.TenantMembershipRepository;
 import com.geofiber.geofiber_backend.repositories.tenant.TenantRepository;
 import com.geofiber.geofiber_backend.repositories.user.AppUserRepository;
+import com.geofiber.geofiber_backend.services.audit.AuditSwitch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -30,10 +31,12 @@ public class DemoCleanup {
     private final TenantMembershipRepository memberships;
     private final AppUserRepository users;
     private final DemoCleanup self;
+    private final AuditSwitch audit;
 
     public DemoCleanup(TenantRepository tenants, TenantMembershipRepository memberships, AppUserRepository users,
-                       @Lazy DemoCleanup self) {
+                       AuditSwitch audit, @Lazy DemoCleanup self) {
         this.self = self;
+        this.audit = audit;
         this.tenants = tenants;
         this.memberships = memberships;
         this.users = users;
@@ -60,9 +63,11 @@ public class DemoCleanup {
     /**
      * Apaga o sandbox e os usuários sem vínculo com nenhum outro provedor (dono da plataforma nunca).
      * Provedor inexistente: nada a fazer. Provedor que não é sandbox: {@link IllegalStateException}.
+     * Fora do histórico de alterações: o provedor some junto com ele.
      */
     @Transactional
     public void remove(UUID tenantId) {
+        audit.offForCurrentTransaction();
         TenantEntity tenant = tenants.findById(tenantId).orElse(null);
         if (tenant == null) {
             return;

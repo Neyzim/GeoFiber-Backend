@@ -26,13 +26,14 @@ public class JsonAuthErrors {
         write(response, 403, "Forbidden", isViewerOnNetwork(request) ? VIEWER_ONLY : "Acesso negado.");
     }
 
-    /** Visualizador tentando alterar a rede: diz por quê. Usuários e plataforma seguem com "Acesso negado.". */
+    /** Visualizador tentando alterar a rede: diz por quê. Usuários, histórico e plataforma seguem com "Acesso negado.". */
     private static boolean isViewerOnNetwork(HttpServletRequest request) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         boolean viewer = authentication != null && authentication.getAuthorities().stream()
             .anyMatch(authority -> "ROLE_VIEWER".equals(authority.getAuthority()));
         String path = request.getRequestURI();
-        return viewer && !path.startsWith("/api/v1/users") && !path.startsWith("/api/v1/platform");
+        return viewer && !path.startsWith("/api/v1/users") && !path.startsWith("/api/v1/platform")
+            && !path.startsWith("/api/v1/audit");
     }
 
     private static void write(HttpServletResponse response, int status, String title, String detail)

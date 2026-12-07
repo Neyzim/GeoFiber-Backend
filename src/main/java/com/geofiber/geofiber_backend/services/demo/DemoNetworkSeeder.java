@@ -29,6 +29,7 @@ import com.geofiber.geofiber_backend.enums.box.BoxTypeEnum;
 import com.geofiber.geofiber_backend.enums.cable.CableAttachmentRoleEnum;
 import com.geofiber.geofiber_backend.enums.cable.CableRoleEnum;
 import com.geofiber.geofiber_backend.enums.customer.CustomerStatusEnum;
+import com.geofiber.geofiber_backend.services.audit.AuditSwitch;
 import com.geofiber.geofiber_backend.services.box.BoxService;
 import com.geofiber.geofiber_backend.services.cable.CableAttachmentService;
 import com.geofiber.geofiber_backend.services.cable.CableService;
@@ -75,13 +76,15 @@ public class DemoNetworkSeeder {
     private final SplitterService splitters;
     private final ServicePortService servicePorts;
     private final CustomerService customers;
+    private final AuditSwitch audit;
 
     public DemoNetworkSeeder(
         OltService olts, OltPortService oltPorts, BoxService boxes, CableService cables,
         CableAttachmentService attachments, CableStructureService structures, FiberService fibers,
         TrayService trays, SpliceService splices, SplitterService splitters,
-        ServicePortService servicePorts, CustomerService customers
+        ServicePortService servicePorts, CustomerService customers, AuditSwitch audit
     ) {
+        this.audit = audit;
         this.olts = olts;
         this.oltPorts = oltPorts;
         this.boxes = boxes;
@@ -105,8 +108,10 @@ public class DemoNetworkSeeder {
         CableStructureResponse.Tube distribution;
     }
 
+    /** A rede de exemplo não é ação do visitante: fica fora do histórico de alterações. */
     @Transactional
     public void seed() {
+        audit.offForCurrentTransaction();
         Network net = new Network();
         olt(net);
         boxes(net);

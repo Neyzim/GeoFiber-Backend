@@ -391,6 +391,50 @@ Clientes cancelados não contam. Um cliente conta uma vez, mesmo que o caminho p
 
 Erros: `404` para id inexistente; `400` para id que não é UUID.
 
+## Histórico de alterações
+
+Só `ADMIN` (`403` para os demais). Mostra quem mudou o quê e quando; só leitura (RN-44).
+
+- `GET /api/v1/audit` lista as entradas, da mais recente para a mais antiga. Uma entrada é uma ação (uma
+  transação), com o item principal e a quantidade de itens afetados.
+- `GET /api/v1/audit/{id}` traz todos os itens da ação.
+
+Filtros de `GET /audit` (todos opcionais):
+
+| Parâmetro | Significado |
+|---|---|
+| `page` (≥ 0, padrão 0), `size` (1 a 100, padrão 30) | Paginação; a resposta traz `hasMore`. |
+| `from`, `to` | Instantes ISO 8601 (`2026-12-01T00:00:00-03:00`); `from` inclusivo, `to` exclusivo. Envie em UTC com `Z` (ou com o `+` codificado como `%2B`): um `+` solto na URL é lido como espaço. |
+| `userId` | Quem fez a ação. |
+| `action` | `CREATE`, `UPDATE` ou `DELETE` (do item principal). |
+| `kind` | Tipo do item principal: `OLT`, `OLT_PORT`, `BOX`, `TRAY`, `SPLICE`, `SPLITTER`, `SPLITTER_PORT`, `SERVICE_PORT`, `CONNECTION`, `CABLE`, `CABLE_ATTACHMENT`, `TUBE`, `FIBER`, `FIBER_END`, `CUSTOMER`, `MEMBERSHIP`. |
+| `q` | Busca nos nomes dos itens (e no nome do usuário, para membros), sem diferenciar acento nem maiúscula. |
+| `itemId` | Entradas em que algum item tem esse id ou pertence a ele (ex.: id do cabo acha mudanças nas fibras). |
+
+```json
+{ "items": [ { "id": "1234", "at": "2026-12-06T15:24:11.147Z",
+    "user": { "id": "6f1c…", "name": "Administradora" },
+    "main": { "kind": "CABLE", "id": "9a2e…", "label": "CABO-1", "action": "DELETE" },
+    "itemCount": 4 } ],
+  "hasMore": false }
+```
+
+O detalhe (`{id, at, user, items}`) traz, por item: `kind`, `id`, `label`, `action`, `parentId`, `before`,
+`after`, `geometry` (GeoJSON, do `before` na exclusão, do `after` nos demais casos; nulo se o item não tem
+geometria) e `geometryBefore` (GeoJSON de antes, só numa edição em que a posição ou o traçado mudou; nulo nos
+outros casos — é o que permite mostrar onde ficava um item movido). `user` é nulo quando a ação não veio de uma pessoa. `before` é nulo em `CREATE` e `after` em
+`DELETE`. As chaves de `before`/`after` usam os nomes do campo da API (`type` da caixa, `role` do cabo, `type` da
+conexão, `direction` da porta de splitter, `end` da ponta); o que não tem campo na API fica com o nome da coluna
+em camelCase (`terminationAId`, `terminationBId`, `oltPortId`, `splitterPortId`, `servicePortId`, `trayId`,
+`connectionId`). Não aparecem `tenant_id`, `created_by`, `created_at` nem a geometria dentro de `before`/`after`.
+
+`label` é o nome do item ou, quando não há nome: "PON 3" (ou "PON 2/3" fora da placa 1), "Tubo 2", "Fibra 14",
+"Bandeja 1", "Fusão N", "Splitter 1:8", "Porta N" (ou o rótulo da porta de atendimento), "Conexão", "Ligação N",
+"Entrada" e "Saída N" (portas de splitter), "Ponta A" e "Ponta B". Membro mostra o nome atual do usuário.
+
+Erros: `404 "Audit entry not found"` para id inexistente, não numérico ou de outro provedor; `400` para filtro
+inválido (`size` fora de 1..100, `page` negativo, `kind`/`action` desconhecido, data malformada).
+
 ## Erros
 
 Todas as respostas de erro seguem o formato ProblemDetail (RFC 9457), com
@@ -422,6 +466,8 @@ Principais `409`:
 | `Cable is not attached to this box` / `...this OLT` | A fibra é de um cabo que não tem o elemento na sua lista. |
 | `Fiber end X is not available` | A ponta já está ligada a outra porta, emenda ou conexão. |
 | `Fiber is BROKEN and cannot be connected` | Fibra marcada como rompida ou reservada. |
+| `Cable has connected fibers` | `DELETE /cables/{id}` com alguma ponta ligada (conectada, ou presa a OLT, splitter, porta de atendimento ou conexão). |
+| `Cable has reserved fibers` | `DELETE /cables/{id}` com fibra reservada (fibra rompida não bloqueia). Sem esses dois erros, o cabo sai com os tubos, as fibras e as pontas. |
 | `Cable still has fibers connected at a detached element` | Tentativa de tirar da lista um elemento onde o cabo ainda tem ligações. |
 | `Splitter port already feeds a service port` | Saída de splitter já alimenta uma porta de atendimento. |
 | `Connectorized splitter outputs do not take fibers` | Saída de splitter conectorizado não recebe fibra. |

@@ -190,11 +190,12 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
 ### 3.10 Edição e exclusão com dependências
 Capacidades não podem ficar abaixo do que já está em uso (400) e exclusões são bloqueadas
 enquanto houver dependentes (409). Nada é apagado em cascata, exceto a lista de elementos do
-cabo e as portas de atendimento geradas por um splitter excluído.
+cabo, as portas de atendimento geradas por um splitter excluído e, ao excluir um cabo, os tubos, as
+fibras livres e as pontas delas (tudo na mesma transação).
 
 | Recurso | Edição bloqueada (400) | Exclusão bloqueada (409) |
 |---|---|---|
-| Cabo | `"Cable fiber capacity is below the total capacity of its tubes"` | `"Cable still has tubes"` |
+| Cabo | `"Cable fiber capacity is below the total capacity of its tubes"` | `"Cable has connected fibers"` (alguma ponta `CONNECTED` ou ligada a OLT, splitter, porta de atendimento ou conexão); `"Cable has reserved fibers"` (fibra `RESERVED`; `BROKEN` não bloqueia) |
 | Tubo | `"Tube capacity is below its highest fiber number"` | `"Tube still has fibers"` |
 | Fibra | número além da capacidade (RN-13) | `"Fiber is connected"` |
 | Caixa | `powerCapacity` abaixo da maior porta de atendimento; `"Box has trays numbered above the new tray capacity"` | `"Box still has splitters, trays, service ports, connections or attached cables"` |
@@ -239,6 +240,22 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   | `VIEWER` | ✓ | — | — |
 
   Qualquer `ADMIN` ou `MEMBER` altera o que outra pessoa criou, inclusive quem foi desativado (RT-15).
+
+### 3.13 Histórico de alterações
+
+- **RN-44** O provedor tem um histórico do que mudou na rede, consultado só pelo `ADMIN` (`GET /audit`,
+  `GET /audit/{id}`; `MEMBER` e `VIEWER` recebem `403`):
+  - **O que entra:** criar, alterar e excluir OLTs, portas PON, caixas, bandejas, fusões, splitters, portas
+    de splitter, portas de atendimento, conexões, cabos, ligações do cabo, tubos, fibras, pontas de fibra,
+    clientes e membros do provedor.
+  - **Uma ação = uma entrada:** tudo o que muda na mesma transação (ex.: excluir um cabo apaga também tubos,
+    fibras e pontas; uma importação KML cria dezenas de itens) aparece como uma entrada só, com o item
+    principal (o de maior nível, o primeiro da ordem: OLT, caixa, cabo, cliente, membro, depois porta PON, bandeja, splitter,
+    porta de atendimento, conexão, fusão, tubo, fibra, ligação, porta de splitter, ponta) e a contagem de
+    itens. Linha criada e excluída na mesma ação conta como `CREATE`, sem `before` nem `after`.
+  - **Só consulta:** não há como restaurar nem editar o histórico pela API.
+  - **Sem registro:** UPDATE que não muda nada; operações sem provedor no token; semeadura da demonstração,
+    "Começar de novo" (RN-42) e adoção de linhas antigas (RT-20).
 
 ---
 
@@ -384,10 +401,24 @@ cabo e as portas de atendimento geradas por um splitter excluído.
   (uma falha é registrada e não impede os outros). A rede, os vínculos e os refresh tokens saem por
   `ON DELETE CASCADE`; depois saem os usuários sem vínculo com nenhum outro provedor (dono da
   plataforma nunca). Sem migração: `tenant.kind` e `expires_at` já existiam (V11).
+- **RT-20 Captura do histórico** (V16): a tabela `audit_change` é preenchida pela função/gatilho
+  `audit_row()` (`AFTER INSERT OR UPDATE OR DELETE`, por linha) em 16 tabelas da rede. Não grava quando:
+  não há `app.tenant_id` na transação; `app.audit_off = 'on'` (`services/audit/AuditSwitch`, usado na
+  semeadura da demonstração, na limpeza e na exclusão do sandbox anterior em "Começar de novo" e em
+  `adoptLegacyRows`); o `tenant_id` da linha difere de `app.tenant_id` (operações da plataforma em outro
+  provedor); ou um UPDATE não muda nada. `app.user_id` é definido por `TenantAwareTransactionManager` a
+  partir do usuário autenticado (nulo fora de requisição). O papel `geofiber_tenant` só tem `INSERT` e
+  `SELECT` em `audit_change` (nunca altera nem apaga), com RLS como as demais tabelas.
 
 ---
 
 ## 5. Limitações conhecidas
+
+- Histórico de alterações: a lista agrega todo o histórico do provedor antes de paginar (fica mais lenta
+  conforme o histórico cresce); `q` tira acento só de uma lista fixa de letras latinas; não há carga
+  inicial: elementos anteriores à V16 não têm entrada de criação, e a primeira entrada deles é a primeira
+  alteração depois da atualização; a paginação por `OFFSET` pode repetir entradas se surgirem ações novas
+  durante a rolagem (o cliente deve remover repetidas pelo `id`).
 
 - A migração V5 converteu clientes ligados a splitters em portas de atendimento sem checar o
   tipo da caixa nem `powerCapacity`, numerando por ordem de UUID (sem impacto: não havia dados

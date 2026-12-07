@@ -36,6 +36,14 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
   `DemoNetworkSeeder`, `DemoSessionLimiter`, `DemoCleanup`, `DemoSettings`) e `controllers/demo/DemoController`
   (`GET /demo`, `POST /demo/sessions`). O seeder usa os services como o visitante (sob `TenantContext`);
   o limite por IP é em memória. O `IntegrationTest` liga `geofiber.demo.enabled=true` e zera o limitador.
+- **Histórico de alterações** (SPECS RN-44, RT-20; V16): a tabela `audit_change` (`tenant_id`, `tx_id`,
+  `changed_at`, `user_id` sem FK, `table_name`, `row_id`, `scope_ids uuid[]` com o id da linha e dos pais até
+  o cabo/caixa, `action`, `old_row`/`new_row` em jsonb) é escrita só pelo gatilho `audit_row()` em 16 tabelas;
+  o código Java não grava nada. Os interruptores vêm de variáveis da transação: `app.tenant_id`,
+  `app.user_id` (`TenantAwareTransactionManager`) e `app.audit_off` (`services/audit/AuditSwitch`, obrigatório
+  dentro de transação). Leitura em `controllers/audit`, `services/audit` (`AuditService`, `AuditKinds` com a
+  tabela, o nível, o pai, o rótulo e os nomes de campo da API de cada tipo), `dto/audit` e `enums/audit`.
+  Tabela nova de rede que deva aparecer no histórico: acrescentar o gatilho na migração e o tipo em `AuditKinds`.
 - **Cliente** tem status ACTIVE/BLOCKED/CANCELLED; cancelar libera a porta (exceto se FAULTY). Mudanças de status/porta são gravadas em `customer_status_history`; DELETE é só para cadastro feito por engano.
 - `readmodel/` contém leituras agregadas para o frontend (cabos de uma caixa/OLT, fibras com ligação de cada ponta, visão geral da caixa) e `POST /cables/{id}/structure` (cria tubos + fibras em uma transação, cores ABNT).
 

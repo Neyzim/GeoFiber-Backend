@@ -8,6 +8,7 @@ import com.geofiber.geofiber_backend.dto.platform.PlatformUserResponse;
 import com.geofiber.geofiber_backend.dto.user.CreateUserResponse;
 import com.geofiber.geofiber_backend.dto.user.UserResponse;
 import com.geofiber.geofiber_backend.enums.tenant.TenantKindEnum;
+import com.geofiber.geofiber_backend.services.audit.AuditSwitch;
 import com.geofiber.geofiber_backend.services.common.ServiceErrors;
 
 import com.geofiber.geofiber_backend.entities.user.AppUserEntity;
@@ -45,10 +46,12 @@ public class UserService {
     private final JdbcTemplate jdbc;
     private final TenantRepository tenants;
     private final TenantMembershipRepository memberships;
+    private final AuditSwitch audit;
 
     public UserService(AppUserRepository users, RefreshTokenRepository tokens,
                        PasswordEncoder passwordEncoder, JdbcTemplate jdbc,
-                       TenantRepository tenants, TenantMembershipRepository memberships) {
+                       TenantRepository tenants, TenantMembershipRepository memberships, AuditSwitch audit) {
+        this.audit = audit;
         this.tenants = tenants;
         this.memberships = memberships;
         this.users = users;
@@ -252,8 +255,12 @@ public class UserService {
         return memberships.findByUserIdAndTenantId(userId, tenantId);
     }
 
-    /** Atribui ao usuário as linhas sem criador (criadas antes do controle de acesso). */
+    /**
+     * Atribui ao usuário as linhas sem criador (criadas antes do controle de acesso). Ajuste do sistema na
+     * subida, fora do histórico de alterações.
+     */
     public void adoptLegacyRows(UUID ownerId) {
+        audit.offForCurrentTransaction();
         for (String table : OWNED_TABLES) {
             jdbc.update("UPDATE " + table + " SET created_by = ? WHERE created_by IS NULL", ownerId);
         }

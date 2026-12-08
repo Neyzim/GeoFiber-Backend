@@ -98,6 +98,24 @@ public class AuthService {
         return issue(membership.getUser(), membership);
     }
 
+    /**
+     * Troca a própria senha (RN-45): confere a atual, grava a nova, encerra todas as sessões da pessoa
+     * e devolve um par novo para esta, no mesmo provedor (ou só de plataforma).
+     */
+    public AuthTokens changePassword(AuthenticatedUser actor, String currentPassword, String newPassword) {
+        AppUserEntity user = users.findById(actor.id()).orElseThrow(AuthService::invalidCredentials);
+        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A senha atual não confere.");
+        }
+        UserService.validatePassword(newPassword);
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        tokens.revokeAllByUserId(user.getId(), Instant.now());
+        TenantMembershipEntity membership = actor.tenantId() == null
+            ? null
+            : memberships.findActive(user.getId(), actor.tenantId()).orElseThrow(AuthService::invalidCredentials);
+        return issue(user, membership);
+    }
+
     /** Abre sessão sem senha para um vínculo ativo (usado pela demonstração). Sem vínculo → 401. */
     public AuthTokens issueFor(UUID userId, UUID tenantId) {
         TenantMembershipEntity membership = memberships.findActive(userId, tenantId)

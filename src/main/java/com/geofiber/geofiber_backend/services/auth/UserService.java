@@ -183,7 +183,7 @@ public class UserService {
         tokens.revokeAllByUserId(userId, Instant.now());
     }
 
-    private static void validatePassword(String rawPassword) {
+    static void validatePassword(String rawPassword) {
         if (rawPassword == null || rawPassword.length() < MIN_PASSWORD_LENGTH) {
             throw badRequest("A senha precisa ter pelo menos " + MIN_PASSWORD_LENGTH + " caracteres.");
         }

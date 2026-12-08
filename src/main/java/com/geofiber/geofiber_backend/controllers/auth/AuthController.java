@@ -1,5 +1,6 @@
 package com.geofiber.geofiber_backend.controllers.auth;
 
+import com.geofiber.geofiber_backend.dto.auth.ChangePasswordRequest;
 import com.geofiber.geofiber_backend.dto.auth.MeResponse;
 import com.geofiber.geofiber_backend.dto.auth.SwitchTenantRequest;
 import com.geofiber.geofiber_backend.security.CurrentUserProvider;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -57,6 +59,15 @@ public class AuthController {
         description = "Usuário, se é dono da plataforma, provedor da sessão (com o papel nele) e provedores a que tem acesso.")
     public MeResponse me() {
         return authService.me(currentUser.current());
+    }
+
+    @PutMapping("/password")
+    @Operation(summary = "Troca a própria senha",
+        description = "Confere a senha atual (400 \"A senha atual não confere.\"), grava a nova (mínimo de 8 caracteres), "
+            + "encerra todas as sessões da pessoa e devolve um par novo para esta (cookie novo).")
+    public ResponseEntity<TokenResponse> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        return AuthCookies.withCookie(
+            authService.changePassword(currentUser.current(), request.currentPassword(), request.newPassword()));
     }
 
     @PostMapping("/login")

@@ -40,6 +40,10 @@ Elemento de outro provedor responde `404`.
 6. `POST /api/v1/auth/switch-tenant` com `{"tenantId"}` (e o cookie) → `200` como o login, já no outro
    provedor; o refresh antigo deixa de valer. Provedor que não é dela → `404`. Depois de trocar,
    recarregue tudo: os dados em memória eram do provedor anterior.
+7. `PUT /api/v1/auth/password` com `{"currentPassword", "newPassword"}` → `200` como o login (token e
+   cookie novos, no mesmo provedor). Qualquer sessão pode, inclusive o Visualizador. Senha atual errada →
+   `400 "A senha atual não confere."`; nova com menos de 8 caracteres → `400 "A senha precisa ter pelo
+   menos 8 caracteres."`. Todas as outras sessões da pessoa caem (RN-45).
 
 **Para o frontend:** use `credentials: 'include'` nas chamadas (o cookie é `HttpOnly`, o JavaScript
 não o lê). A origem do front precisa estar em `CORS_ALLOWED_ORIGINS`. O cookie é `Secure`, então
@@ -142,12 +146,17 @@ OLT ── porta PON ──(ponta A)── fibra ──(ponta B)──┐
 - **Pontas de fibra**: toda fibra tem as pontas **A** (lado da OLT) e **B** (lado do cliente),
   criadas junto com ela. Toda ligação (porta, emenda, conexão) usa uma ponta, e cada ponta só
   pode estar numa ligação por vez.
+- **Sangria (fibra cortada)**: `POST /fibers/{fiberId}/cuts` com `{"boxId": ...}` corta a fibra numa
+  caixa de passagem do cabo; ela vira dois pedaços (mesmo número e cor), com `startBoxId`/`endBoxId`, e as
+  pontas novas nascem livres na caixa. `DELETE /fibers/{fiberId}/cuts/{boxId}` junta de volta (pontas do
+  corte livres). Regras completas em SPECS RN-46.
 - **Caixa**: `CTO`, `CEO` ou `DIO`. `trayCapacity` limita as bandejas. Numa CTO,
   `powerCapacity` é o número máximo de **portas de atendimento** (numeradas de 1 até esse valor).
 - **Splitter**: porta 1 é a entrada; as portas 2..N+1 são as saídas. Numa CTO, o splitter é por
   padrão **conectorizado** (`connectorized: true`): cada saída vira uma porta de atendimento e não
   recebe fibra. Envie `"connectorized": false` para fundir fibras nas saídas. O campo vem sempre na
-  resposta e não muda depois de criado (`createServicePorts`, o nome antigo, só vale sem ele).
+  resposta (`createServicePorts`, o nome antigo, só vale sem ele). No `PUT /boxes/{boxId}/splitters/{id}`,
+  `connectorized` troca o tipo quando nenhuma saída tem fibra nem cliente; ausente, o tipo fica.
 - **Porta de atendimento** (só em CTO): onde o drop do cliente é conectado. É alimentada por
   **uma** saída de splitter da mesma caixa **ou** por uma ponta de fibra.
 - **Cliente**: ligado a uma porta de atendimento livre e com fonte óptica. Tem situação
@@ -275,7 +284,7 @@ outras origens, defina a variável `CORS_ALLOWED_ORIGINS` com as origens separad
 |---|---|
 | `GET /api/v1/boxes/{boxId}/overview` | Diagrama da caixa numa chamada: `box`, `cables`, `trays`, `splices`, `splitters` (com portas), `servicePorts`, `connections`, `customers`. |
 | `GET /api/v1/boxes/{boxId}/cables` / `GET /api/v1/olts/{oltId}/cables` | Cabos que chegam ao elemento, com `attachmentRole` (START, PASS_THROUGH, END). |
-| `GET /api/v1/cables/{cableId}/fibers` | Todas as fibras do cabo com tubo, status e, em `ends`, a ligação de cada ponta. |
+| `GET /api/v1/cables/{cableId}/fibers?boxId=` | Fibras do cabo com tubo, status e, em `ends`, a ligação de cada ponta. Fibra cortada aparece em pedaços (`startBoxId`/`endBoxId`); com `boxId`, só os pedaços que passam pela caixa. |
 
 Em `ends[].link`, `type` diz a que a ponta está ligada: `OLT_PORT`, `SPLITTER_PORT`,
 `SERVICE_PORT`, `FUSION` ou `CONNECTOR`. `id` é o da porta, da emenda ou da conexão, e
@@ -354,13 +363,21 @@ de um ponto da rede, em ordem: até a OLT (`UPSTREAM`) ou até os clientes (`DOW
 - `kind`: `FIBER_END` (id da ponta), `FIBER`, `BOX`, `SPLITTER`, `SPLICE` (id da emenda) ou
   `SPLITTER_PORT`.
 - `status`: `REACHED_OLT`, `REACHED_CUSTOMERS`, `BROKEN` (parou numa quebra) ou `EMPTY` (nada ligado).
-- `steps`: `CABLE` (com `fiber` e `coordinates` do traçado), `BOX` (com `position` em fusão),
-  `SPLITTER`, `OLT_PORT` e `SERVICE_PORT`.
+- `steps`: `CABLE` (com `fiber`, `coordinates` **do pedaço percorrido** e `lengthMeters`), `BOX` (com
+  `position` em fusão), `SPLITTER`, `OLT_PORT` e `SERVICE_PORT`. Descendo, a lista traz a **árvore
+  inteira** em pré-ordem: cada passo tem `stepId` e `parentStepId` (o passo de onde vem), e o primeiro
+  passo de um ramo tem `outputNumber` (a saída do splitter pai). Para desenhar, use todos os passos
+  `CABLE`; para listar o tronco, os passos antes do primeiro com `outputNumber`. `attenuationDb`, quando
+  presente, é a perda registrada (fusão/conector no passo de caixa; saída do splitter no primeiro passo
+  do ramo). No máximo 2.000 passos; além disso, uma quebra `DEPTH_LIMIT`.
 - `breaks`: `reason` é `NO_CONNECTION`, `NO_SIGNAL`, `NO_CUSTOMER`, `LOOP` ou `DEPTH_LIMIT`. `at`
-  traz a posição do item quebrado; quando o item não tem posição própria, usa a da caixa.
-- `branches` (em splitter descendo): uma entrada por saída, na numeração 1..N. `traceRef` é o id da
-  porta do splitter; chame o rastreio com `kind=SPLITTER_PORT` para ver os clientes da saída.
-- `customers`: clientes alcançados pelo caminho (quando a descida chega a uma porta de atendimento).
+  traz a posição do item quebrado; quando o item não tem posição própria, usa a da caixa. `branchOutput`:
+  a saída do primeiro splitter onde a quebra aconteceu (ausente no tronco).
+- `branches` (descendo, do primeiro splitter): uma entrada por saída, na numeração 1..N, com `status`
+  `CUSTOMERS`, `CONNECTED` (ligada, sem cliente ainda), `BROKEN`, `FREE` ou `TRUNCATED` (o limite de passos
+  cortou esta saída; rastreie-a à parte). `traceRef` é o id da porta
+  do splitter; chame o rastreio com `kind=SPLITTER_PORT` para ver só aquela saída.
+- `customers`: todos os clientes alcançados (a árvore inteira, descendo).
 
 Erros: `404` para item inicial inexistente; `400` para `kind` ou `direction` inválidos.
 
@@ -390,6 +407,20 @@ Resposta `200`:
 Clientes cancelados não contam. Um cliente conta uma vez, mesmo que o caminho passe por várias caixas.
 
 Erros: `404` para id inexistente; `400` para id que não é UUID.
+
+## Relatórios
+
+- `GET /api/v1/reports/occupancy` (qualquer papel do provedor): ocupação para planilha (RT-21).
+
+```json
+{ "oltPorts": [ { "oltId": "…", "oltName": "OLT-1", "location": {"longitude": -46.63, "latitude": -23.55},
+    "slotNumber": 1, "portNumber": 1, "status": "OCCUPIED", "customers": 2 } ],
+  "ctos": [ { "boxId": "…", "boxName": "CTO-A", "location": {"longitude": -46.62, "latitude": -23.54},
+    "ports": 4, "occupied": 2, "free": 2, "unavailable": 0 } ] }
+```
+
+`customers` conta os clientes não cancelados cujo caminho até a OLT passa pela porta. Só aparecem CTOs com
+portas de atendimento. `unavailable` = reservadas ou com defeito, sem cliente.
 
 ## Histórico de alterações
 
@@ -469,8 +500,13 @@ Principais `409`:
 | `Cable has connected fibers` | `DELETE /cables/{id}` com alguma ponta ligada (conectada, ou presa a OLT, splitter, porta de atendimento ou conexão). |
 | `Cable has reserved fibers` | `DELETE /cables/{id}` com fibra reservada (fibra rompida não bloqueia). Sem esses dois erros, o cabo sai com os tubos, as fibras e as pontas. |
 | `Cable still has fibers connected at a detached element` | Tentativa de tirar da lista um elemento onde o cabo ainda tem ligações. |
+| `Fiber can only be cut at a pass-through box inside its piece` | Corte fora de uma caixa de passagem do pedaço (RN-46). |
+| `Cut fiber ends are in use` | Desfazer o corte com uma das pontas do corte ligada. |
+| `Cable has fibers cut at a box that would leave or move` | Nova lista do cabo tira ou reordena uma caixa com corte. |
+| `Fiber is cut; undo the cuts first` | Editar número/cor ou excluir fibra cortada. |
 | `Splitter port already feeds a service port` | Saída de splitter já alimenta uma porta de atendimento. |
 | `Connectorized splitter outputs do not take fibers` | Saída de splitter conectorizado não recebe fibra. |
+| `Splitter outputs are in use` | Troca de tipo do splitter (`PUT` com outro `connectorized`) com fibra ou cliente numa saída. |
 | `Service port has no optical source` / `Service port is not available` | Cliente em porta sem fonte, ocupada ou reservada. |
 | `A cancelled customer cannot use a service port` | Cliente cancelado não pode ser ligado a uma porta. |
 | `Tray N is full` | Bandeja sem posição livre. |

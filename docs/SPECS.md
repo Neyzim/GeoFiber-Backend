@@ -42,7 +42,7 @@ requisito técnico. Mensagens entre aspas são o `detail` exato devolvido pela A
 
 ```
 OLT ─< porta PON
-Cabo ─< tubo loose ─< fibra ─< ponta (A, B)
+Cabo ─< tubo loose ─< fibra (um ou mais pedaços, se cortada) ─< ponta (A, B)
 Cabo ─< elemento do cabo (START, PASS_THROUGH*, END) → caixa | OLT
 Caixa ─< bandeja ─< emenda (FUSION)
 Caixa ─< conexão (CONNECTOR)
@@ -56,7 +56,7 @@ CTO ─< porta de atendimento ─ cliente
 | Porta PON | slot, porta, status | `PortStatus`: FREE, OCCUPIED, RESERVED, FAULTY |
 | Cabo | nome, função, traçado (LineString), capacidade de fibras, comprimento (m) | `CableRole`: BACKBONE, FEEDER, DISTRIBUTION, DROP, INTERCONNECTION |
 | Tubo loose | número, capacidade, cor | `OpticalColor` (12 cores ABNT/TIA) |
-| Fibra | número no tubo, número absoluto, cor, status | `FiberStatus`: AVAILABLE, OCCUPIED, BROKEN, RESERVED |
+| Fibra | número no tubo, número absoluto, cor, status, caixas de início e fim do pedaço (fibra cortada) | `FiberStatus`: AVAILABLE, OCCUPIED, BROKEN, RESERVED |
 | Ponta de fibra | A ou B, status, porta ligada | `FiberEnd`: A, B · `TerminationStatus`: AVAILABLE, CONNECTED, BROKEN, RESERVED |
 | Caixa | nome, tipo, localização, `powerCapacity`, `trayCapacity` | `BoxType`: CTO, CEO, DIO |
 | Bandeja | número, capacidade (posições) | — |
@@ -121,6 +121,26 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
   azul, vermelho, violeta, marrom, rosa, preto, cinza, laranja, turquesa; recomeça a cada 12) e
   numeração absoluta contínua após as fibras já existentes no cabo. Qualquer violação de RN-12 a
   RN-14 desfaz a operação inteira. Lista vazia: 400.
+- **RN-46 Sangria (fibra cortada numa caixa de passagem).** `POST /fibers/{fiberId}/cuts` com `{boxId}`
+  corta a fibra numa caixa onde o cabo é `PASS_THROUGH`. A fibra vira dois registros ("pedaços") do mesmo
+  cabo, tubo, número e cor, cada um com as pontas A e B; `startBoxId`/`endBoxId` dizem de onde a onde vai
+  o pedaço (nulo = início ou fim do cabo). Resposta `201` com `before` (a fibra, agora até a caixa) e
+  `after` (o pedaço novo, da caixa em diante).
+  - A ponta B da fibra passa para o pedaço novo, com a ligação que tiver (as ligações do fim do cabo
+    seguem com o pedaço que chega lá). Exceção: se ela já está ligada na própria caixa do corte, fica com
+    o primeiro pedaço. As pontas que faltam nascem livres na caixa do corte.
+  - Recusas (`409`): caixa que não é passagem do cabo ou fora do pedaço (início e fim do pedaço não
+    contam) → `"Fiber can only be cut at a pass-through box inside its piece"`; fibra rompida ou
+    reservada → `"Fiber is BROKEN and cannot be cut"` / `"...RESERVED..."`.
+  - Vários cortes na mesma fibra, em caixas diferentes, dividem o pedaço que passa pela caixa.
+  - `DELETE /fibers/{fiberId}/cuts/{boxId}` (qualquer um dos dois pedaços) junta os pedaços de volta, se a
+    ponta B do primeiro e a ponta A do segundo estão livres: senão `409 "Cut fiber ends are in use"`;
+    sem corte na caixa: `404 "Fiber is not cut at this box"`.
+  - Enquanto houver corte: trocar a lista do cabo (RN-10) precisa manter as caixas de corte como
+    passagem e na mesma ordem entre si (`409 "Cable has fibers cut at a box that would leave or move"`);
+    editar número/cor ou excluir a fibra é recusado (`409 "Fiber is cut; undo the cuts first"`). A
+    situação (RN-33) vale por pedaço.
+  - `GET /cables/{id}/fibers?boxId=` traz só os pedaços que passam pela caixa (a do corte, os dois).
 
 ### 3.4 Caixas, bandejas e emendas
 - **RN-16** `trayCapacity` limita o número da bandeja: `400 "Box supports at most N trays"`.
@@ -144,8 +164,11 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
   demais) gera uma porta de atendimento por saída, numeradas após a maior existente. Se não couberem em
   `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`. Fora de CTO:
   `400 "Only CTO boxes have service ports"`. Sem `connectorized` no pedido, vale o antigo
-  `createServicePorts` (mesmo padrão); com ele, `createServicePorts` é ignorado. Fixo depois de criado (o
-  `PUT` ignora o campo). A resposta sempre traz `connectorized`; na migração V13, splitters antigos ficaram
+  `createServicePorts` (mesmo padrão); com ele, `createServicePorts` é ignorado. No `PUT`, sem o campo o
+  tipo fica; com outro valor, troca só se nenhuma saída tiver fibra nem cliente (senão
+  `409 "Splitter outputs are in use"`; fibra na entrada não impede). Virar conectorizado cria as portas
+  de atendimento (mesmas regras da criação); deixar de ser apaga as portas de atendimento das saídas e
+  libera as saídas. A resposta sempre traz `connectorized`; na migração V13, splitters antigos ficaram
   conectorizados se alguma saída alimentava uma porta de atendimento.
 - **RN-25** Saída que alimenta uma porta de atendimento não recebe fibra:
   `409 "Splitter port already feeds a service port"`. Saída de splitter conectorizado também não, mesmo
@@ -256,6 +279,9 @@ fibras livres e as pontas delas (tudo na mesma transação).
   - **Só consulta:** não há como restaurar nem editar o histórico pela API.
   - **Sem registro:** UPDATE que não muda nada; operações sem provedor no token; semeadura da demonstração,
     "Começar de novo" (RN-42) e adoção de linhas antigas (RT-20).
+- **RN-45** Qualquer pessoa com sessão troca a própria senha (`PUT /auth/password`), informando a atual
+  (`400 "A senha atual não confere."`) e a nova (mínimo de 8 caracteres). A troca encerra todas as
+  sessões da pessoa e devolve um par novo para a sessão que pediu, no mesmo provedor.
 
 ---
 
@@ -309,13 +335,31 @@ fibras livres e as pontas delas (tudo na mesma transação).
     (existentes). Cabo `CREATE` sem ponta fica sem ligação física. Não cria `PASS_THROUGH`.
 - **RT-12 Rastreio da fibra** (`GET /trace/{kind}/{id}?direction=UPSTREAM|DOWNSTREAM`): só leitura.
   Anda pela cadeia fibra → ligação (porta, conexão óptica ou nada) e para em OLT, cliente ou quebra.
-  Cada ponta tem uma única ligação, então só há escolha na entrada de splitter, onde a descida
-  devolve o resumo das saídas (`branches`) e não lista os clientes. Limites: cada ponto é visitado
-  uma vez (`LOOP`) e o caminho para em 50 passos (`DEPTH_LIMIT`).
+  Cada ponta tem uma única ligação, então só há escolha na entrada de splitter: a descida **segue por
+  todas as saídas** e devolve a árvore inteira (2026-12-07). `steps` vem em pré-ordem (tronco, depois
+  cada saída em ordem, recursivamente); cada passo tem `stepId` (índice na lista) e `parentStepId` (o
+  passo de onde vem; ausente no primeiro e nos ramos de um splitter de partida); o primeiro passo de
+  um ramo tem `outputNumber` (saída 1..N do splitter pai). `customers` são todos os clientes da
+  árvore. `branches` resume as saídas do **primeiro** splitter da descida. Subida: uma cadeia.
+  Limites: cada ponto é visitado uma vez (`LOOP`) e a resposta tem no máximo
+  `geofiber.trace.max-steps` passos (padrão 2.000); passar dele registra **uma** quebra `DEPTH_LIMIT`.
+  - Passo de cabo: `coordinates` é **só o pedaço percorrido**, entre os pontos do traçado mais
+    próximos do lugar onde o sinal entra na fibra e de onde sai (o lugar de cada ponta é a regra da
+    posição de quebra, abaixo; sem nenhum, a extremidade do traçado do lado da ponta), na ordem da
+    caminhada; `lengthMeters` é o comprimento geodésico do pedaço. Pedaço vazio (os dois lugares
+    caem no mesmo ponto, ou o cabo não tem traçado): sem `coordinates` nem `lengthMeters`.
+  - `attenuationDb`: a perda registrada da fusão/conector no passo de caixa e a da saída do splitter
+    no primeiro passo do ramo; ausente quando não registrada (nada é estimado aqui).
+  - Situação de cada saída em `branches`: `CUSTOMERS` (alcança cliente), `BROKEN` (quebra que não seja
+    `NO_CUSTOMER`), `CONNECTED` (passa por algum cabo, sem cliente ainda), `FREE`, ou `TRUNCATED`
+    quando o limite de passos foi atingido nela ou antes dela (a contagem não é final: rastreie a saída).
+  - Quebra dentro de uma saída do primeiro splitter leva `branchOutput` (o número da saída); no tronco,
+    ausente. Assim quem mostra a árvore separa o que parou no tronco do que já está resumido por saída.
+  - O impacto usa a mesma travessia sem calcular o pedaço de cabo (não precisa do traçado).
   - Partida por caixa: a primeira entrada de splitter ligada a uma fibra; sem ela, a primeira
     conexão da caixa; sem nada, `EMPTY`.
   - Saída de splitter sem cliente, com porta de atendimento vazia, conta como `NO_CUSTOMER` no
-    caminho e como `FREE` no resumo (não é quebra de rede).
+    caminho e como `FREE` no resumo (não é quebra de rede, e não passou por cabo).
   - Posição de quebra: o equipamento onde a ponta está ligada; ponta sem ligação usa o elemento de
     início (A) ou de fim (B) do cabo.
 - **RT-13 Impacto de manutenção** (`GET /impact/cables/{id}`, `/impact/boxes/{id}`, `/impact/olts/{id}`,
@@ -409,6 +453,26 @@ fibras livres e as pontas delas (tudo na mesma transação).
   provedor); ou um UPDATE não muda nada. `app.user_id` é definido por `TenantAwareTransactionManager` a
   partir do usuário autenticado (nulo fora de requisição). O papel `geofiber_tenant` só tem `INSERT` e
   `SELECT` em `audit_change` (nunca altera nem apaga), com RLS como as demais tabelas.
+- **RT-21 Relatório de ocupação** (`GET /reports/occupancy`, só leitura, qualquer papel do provedor):
+  cada porta PON (ordem: nome da OLT, placa, porta) com `customers` = clientes não cancelados cujo
+  caminho UPSTREAM passa por ela (o mesmo percurso do impacto, `ImpactService.customersPerOltPort`), e
+  cada CTO que tem portas de atendimento (ordem: nome) com `ports`, `occupied` (com cliente ou marcada
+  ocupada), `unavailable` (reservada ou com defeito, sem cliente) e `free` (o resto). OLT e CTO trazem
+  `location` para o front filtrar pela área do mapa. Refaz o caminho de todos os clientes a cada pedido.
+- **RT-22 Rede carregada de uma vez para o rastreio e o impacto:** cada pedido de rastreio, impacto ou
+  ocupação lê a rede do provedor com uma consulta por tabela (`TraceNetworkLoader`: caixas, OLTs, portas
+  PON, cabos, tubos, bandejas, fibras, pontas, conexões, fusões, splitters, portas de splitter, portas de
+  atendimento, clientes e anexos de cabo) e anda nela na memória (`TraceNetwork`). O impacto usa uma
+  carga só para o caminho de todos os clientes. O número de consultas não cresce com a rede
+  (`TraceQueryCountIT`: no máximo 30 por pedido). Medição com `gradlew scaleTest` (`NetworkScaleIT`, 2 OLTs
+  × 16 portas PON, cascata 1:8 + 1:8, 2.048 clientes), em 2026-12-08, na máquina de desenvolvimento:
+  impacto de um cabo com 1.024 clientes de 48 s (17.897 consultas) para ~0,5 s (21); impacto de uma porta
+  PON de 43 s para ~0,3 s; rastreio descendo de uma CEO de 0,9 s (351) para ~0,2 s (16); relatório de
+  ocupação de 42 s para ~0,3 s (20).
+- **RT-23 Rastreio por fibra cortada (RN-46):** o rastreio anda pelos pedaços como por fibras comuns; a
+  ponta livre de um pedaço fica na caixa do corte (a ponta A em `startBox`, a B em `endBox`), então o
+  pedaço do traçado e o comprimento vão só até o corte. Sem consulta a mais (as caixas já vêm na carga
+  da RT-22).
 
 ---
 
@@ -425,8 +489,11 @@ fibras livres e as pontas delas (tudo na mesma transação).
   em produção).
 - O erro do trigger de fonte única cai na mensagem 409 genérica.
 - Listagens sem paginação e com consultas por item (N+1) em clientes, conexões e splitters.
+- Rastreio, impacto e ocupação leem a rede inteira do provedor a cada pedido (RT-22): o tempo cresce com
+  o total de linhas, inclusive fibras sem uso; cabos grandes (ex.: 144 fibras) pesam mesmo vazios.
+- O corte da fibra (RN-46) ainda não tem perda própria; o cálculo de sinal fica para o orçamento óptico.
 - Numeração "maior + 1" e o trigger de fonte única não são protegidos contra requisições
   simultâneas (conflitos de numeração viram 409 pelas constraints).
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.
-- Um usuário em vários provedores tem uma só senha; só ele a troca (ainda não há "trocar a própria
-  senha" nem "esqueci a senha").
+- Um usuário em vários provedores tem uma só senha; só ele a troca (`PUT /auth/password`, RN-45). Ainda
+  não há "esqueci a senha".

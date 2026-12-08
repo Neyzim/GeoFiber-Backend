@@ -54,6 +54,7 @@ public class FiberService {
 
     public FiberResponse update(UUID tubeId, UUID fiberId, FiberRequest request) {
         FiberEntity fiber = getFiber(tubeId, fiberId);
+        requireNotCut(fiber);
         apply(fiber, request);
         return toResponse(fiberRepository.saveAndFlush(fiber));
     }
@@ -71,6 +72,7 @@ public class FiberService {
 
     public void delete(UUID tubeId, UUID fiberId) {
         FiberEntity fiber = getFiber(tubeId, fiberId);
+        requireNotCut(fiber);
         requireDisconnected(fiberId);
         terminationRepository.deleteAll(terminationRepository.findAllByFiber_Id(fiberId));
         fiberRepository.delete(fiber);
@@ -82,7 +84,7 @@ public class FiberService {
             throw notFound("Loose tube").get();
         }
         return fiberRepository.findAllByTube_IdOrderByNumberInTubeAsc(tubeId)
-            .stream().map(this::toResponse).toList();
+            .stream().map(FiberService::toResponse).toList();
     }
 
     private static void apply(FiberEntity fiber, FiberRequest request) {
@@ -93,6 +95,13 @@ public class FiberService {
         fiber.setNumberInTube(request.numberInTube());
         fiber.setAbsoluteNumber(request.absoluteNumber());
         fiber.setColor(request.color());
+    }
+
+    /** Fibra cortada (RN-46): número, cor e exclusão valem para todos os pedaços; desfaça os cortes antes. */
+    private void requireNotCut(FiberEntity fiber) {
+        if (fiberRepository.countByCable_IdAndAbsoluteNumber(fiber.getCable().getId(), fiber.getAbsoluteNumber()) > 1) {
+            throw conflict("Fiber is cut; undo the cuts first");
+        }
     }
 
     private void requireDisconnected(UUID fiberId) {
@@ -111,10 +120,12 @@ public class FiberService {
         return fiber;
     }
 
-    private FiberResponse toResponse(FiberEntity fiber) {
+    static FiberResponse toResponse(FiberEntity fiber) {
         return new FiberResponse(
             fiber.getId(), fiber.getCable().getId(), fiber.getTube().getId(),
-            fiber.getNumberInTube(), fiber.getAbsoluteNumber(), fiber.getColor(), fiber.getStatus()
+            fiber.getNumberInTube(), fiber.getAbsoluteNumber(), fiber.getColor(), fiber.getStatus(),
+            fiber.getStartBox() == null ? null : fiber.getStartBox().getId(),
+            fiber.getEndBox() == null ? null : fiber.getEndBox().getId()
         );
     }
 }

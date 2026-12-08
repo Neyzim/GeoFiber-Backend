@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
 import java.util.HashMap;
+import com.geofiber.geofiber_backend.entities.cable.CableAttachmentEntity;
+import com.geofiber.geofiber_backend.services.cable.FiberCutService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -84,10 +86,30 @@ public class CableReadService {
 
     /** Fibras do cabo por número absoluto, com o que cada ponta liga. Consultas em lote, sem N+1. */
     public List<CableFiberResponse> findFibers(UUID cableId) {
+        return findFibers(cableId, null);
+    }
+
+    /**
+     * Com {@code boxId}, só os pedaços que passam pela caixa (fibra cortada, RN-46): a caixa do corte
+     * entra nos dois. Pedaços da mesma fibra saem na ordem do cabo. Caixa fora do cabo: sem filtro.
+     */
+    public List<CableFiberResponse> findFibers(UUID cableId, UUID boxId) {
         if (!cableRepository.existsById(cableId)) {
             throw notFound("Cable").get();
         }
-        List<FiberEntity> fibers = fiberRepository.findAllByCable_IdOrderByAbsoluteNumberAsc(cableId);
+        List<CableAttachmentEntity> ordered = attachmentRepository.findAllByCable_IdOrderBySequenceNumberAsc(cableId);
+        int at = boxId == null ? -1 : FiberCutService.indexOf(ordered, boxId);
+        List<FiberEntity> fibers = fiberRepository.findAllByCable_IdOrderByAbsoluteNumberAsc(cableId).stream()
+            .filter(fiber -> {
+                if (at < 0) {
+                    return true;
+                }
+                int[] range = FiberCutService.pieceRange(fiber, ordered);
+                return range[0] <= at && at <= range[1];
+            })
+            .sorted(Comparator.comparing(FiberEntity::getAbsoluteNumber)
+                .thenComparingInt(fiber -> FiberCutService.pieceRange(fiber, ordered)[0]))
+            .toList();
         if (fibers.isEmpty()) {
             return List.of();
         }
@@ -116,7 +138,9 @@ public class CableReadService {
         return fibers.stream().map(fiber -> new CableFiberResponse(
             fiber.getId(), fiber.getTube().getId(), fiber.getTube().getTubeNumber(), fiber.getTube().getColor(),
             fiber.getNumberInTube(), fiber.getAbsoluteNumber(), fiber.getColor(), fiber.getStatus(),
-            endsByFiber.getOrDefault(fiber.getId(), List.of())
+            endsByFiber.getOrDefault(fiber.getId(), List.of()),
+            fiber.getStartBox() == null ? null : fiber.getStartBox().getId(),
+            fiber.getEndBox() == null ? null : fiber.getEndBox().getId()
         )).toList();
     }
 

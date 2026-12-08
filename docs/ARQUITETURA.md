@@ -21,6 +21,7 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
 
 - **Cabos** se ligam a caixas/OLTs por uma lista ordenada de `CableAttachment` (START, PASS_THROUGH*, END). Cabo → tubos loose → fibras.
 - **Fibras têm duas pontas, A e B** (A = lado da OLT). `fiber_termination` é a **única fonte da verdade** de qual ponta está ligada a qual porta (OLT, splitter, porta de atendimento). Toda ligação/troca passa por `services/termination/FiberTerminationService` (`relink`). Pontas padrão: porta OLT←A; entrada do splitter←B; saída do splitter←A; porta de atendimento←B; emenda: entrada B / saída A.
+- **Sangria** (`services/cable/FiberCutService`, RN-46): fibra cortada numa caixa de passagem vira dois `FiberEntity` (mesmo cabo, tubo, número e cor) com `startBox`/`endBox` (nulo = ponta do cabo); assim continua valendo "fibra + ponta A/B" em todo lugar. A faixa de um pedaço na lista do cabo vem de `FiberCutService.pieceRange`. O rastreio põe a ponta livre na caixa do corte (`TraceNetwork.cableEndLocation`).
 - **Conexões ópticas** (`OpticalConnection`) unem duas terminações: fusão (emenda numa bandeja) ou conector.
 - **Porta de atendimento** (CTO) tem uma única fonte óptica: uma saída de splitter **ou** uma fibra. Cliente se liga à porta de atendimento.
 - **Status de porta** é calculado por `services/common/PortStatusResolver`: FAULTY prevalece sobre OCCUPIED.
@@ -44,6 +45,12 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
   dentro de transação). Leitura em `controllers/audit`, `services/audit` (`AuditService`, `AuditKinds` com a
   tabela, o nível, o pai, o rótulo e os nomes de campo da API de cada tipo), `dto/audit` e `enums/audit`.
   Tabela nova de rede que deva aparecer no histórico: acrescentar o gatilho na migração e o tipo em `AuditKinds`.
+- **Rastreio e impacto** (SPECS RT-22): `services/trace/TraceNetworkLoader` lê a rede do provedor com uma
+  consulta por tabela e monta `TraceNetwork` (índices na memória, um por pedido, válido só dentro da
+  transação); `TraceWalk` anda nela sem consultar o banco. O impacto (`ImpactService`) e a ocupação
+  (`ReportService`) pedem o caminho de todos os clientes de uma vez (`TraceService.upstreamOf(List)`).
+  Consulta nova dentro da travessia: acrescentar a tabela ao loader e o índice ao `TraceNetwork`, nunca
+  chamar repositório no meio da caminhada (o `TraceQueryCountIT` pega).
 - **Cliente** tem status ACTIVE/BLOCKED/CANCELLED; cancelar libera a porta (exceto se FAULTY). Mudanças de status/porta são gravadas em `customer_status_history`; DELETE é só para cadastro feito por engano.
 - `readmodel/` contém leituras agregadas para o frontend (cabos de uma caixa/OLT, fibras com ligação de cada ponta, visão geral da caixa) e `POST /cables/{id}/structure` (cria tubos + fibras em uma transação, cores ABNT).
 
@@ -59,6 +66,11 @@ Pacote base `com.geofiber.geofiber_backend`, organizado **por camada e depois po
   `addMembership`, `tokenFor` e `fixturesFor` montam outro provedor. Isolamento em `tenant/*IT`.
 - `support/NetworkFixtures` monta a rede pela própria API (caixas, cabos, fibras, splitters...) — reutilize-o em vez de inserir dados direto.
 - Testes unitários puros ficam em `services/...` (ex.: `PortStatusResolverTest`).
+- `support/ProviderNetwork` monta uma rede em cascata (OLT → CEO com 1:N → CTOs com 1:N → clientes) do
+  tamanho que se pedir. `trace/TraceQueryCountIT` limita as consultas do rastreio e do impacto;
+  `scale/NetworkScaleIT` (tag `escala`, fora do `test`) mede tempo e consultas numa rede de provedor real:
+  `gradlew scaleTest` (cerca de 3 minutos; resultado nas linhas `ESCALA` em
+  `build/test-results/scaleTest`).
 
 ## Decisões de modelagem
 

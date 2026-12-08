@@ -20,77 +20,118 @@ import com.geofiber.geofiber_backend.entities.termination.FiberTerminationEntity
 import com.geofiber.geofiber_backend.enums.FiberEndEnum;
 import com.geofiber.geofiber_backend.enums.PortDirectionEnum;
 import com.geofiber.geofiber_backend.enums.trace.TraceItemKindEnum;
-import com.geofiber.geofiber_backend.repositories.cable.CableAttachmentRepository;
-import com.geofiber.geofiber_backend.repositories.cable.FiberRepository;
-import com.geofiber.geofiber_backend.repositories.connection.OpticalConnectionRepository;
-import com.geofiber.geofiber_backend.repositories.customer.CustomerRepository;
-import com.geofiber.geofiber_backend.repositories.serviceport.ServicePortRepository;
-import com.geofiber.geofiber_backend.repositories.splice.SpliceRepository;
-import com.geofiber.geofiber_backend.repositories.splitter.SplitterPortRepository;
-import com.geofiber.geofiber_backend.repositories.splitter.SplitterRepository;
-import com.geofiber.geofiber_backend.repositories.termination.FiberTerminationRepository;
+import com.geofiber.geofiber_backend.services.geo.CableSegments;
 import com.geofiber.geofiber_backend.services.geo.GeometryMapper;
+import org.locationtech.jts.geom.LineString;
+import org.locationtech.jts.geom.Point;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.geofiber.geofiber_backend.services.common.ServiceErrors.notFound;
 
 /**
- * Consultas da rede usadas pelo rastreio, mais a montagem de rótulos, posições e passos. Só leitura.
+ * A rede do provedor na memória, carregada de uma vez por {@link TraceNetworkLoader}, mais a montagem
+ * de rótulos, posições e passos. Só leitura; vale dentro da transação que a carregou.
  */
 final class TraceNetwork {
-    private final FiberRepository fibers;
-    private final FiberTerminationRepository terminations;
-    private final OpticalConnectionRepository connections;
-    private final SpliceRepository splices;
-    private final SplitterRepository splitters;
-    private final SplitterPortRepository splitterPorts;
-    private final ServicePortRepository servicePorts;
-    private final CustomerRepository customers;
-    private final CableAttachmentRepository attachments;
+    private final Map<UUID, FiberEntity> fibers = new HashMap<>();
+    private final Map<UUID, FiberTerminationEntity> terminations = new HashMap<>();
+    private final Map<String, FiberTerminationEntity> terminationByFiberEnd = new HashMap<>();
+    private final Map<UUID, FiberTerminationEntity> terminationBySplitterPort = new HashMap<>();
+    private final Map<UUID, FiberTerminationEntity> terminationByServicePort = new HashMap<>();
+    private final Map<UUID, OpticalConnectionEntity> connectionByTermination = new HashMap<>();
+    private final Map<UUID, OpticalConnectionEntity> firstConnectionByBox = new HashMap<>();
+    private final Map<UUID, SpliceEntity> splices = new HashMap<>();
+    private final Map<UUID, SpliceEntity> spliceByConnection = new HashMap<>();
+    private final Map<UUID, SplitterEntity> splitters = new HashMap<>();
+    private final Map<UUID, List<SplitterEntity>> splittersByBox = new HashMap<>();
+    private final Map<UUID, SplitterPortEntity> splitterPorts = new HashMap<>();
+    private final Map<UUID, List<SplitterPortEntity>> portsBySplitter = new HashMap<>();
+    private final Map<UUID, ServicePortEntity> servicePortBySplitterPort = new HashMap<>();
+    private final Map<UUID, CustomerEntity> customerByServicePort = new HashMap<>();
+    private final Map<UUID, List<CableAttachmentEntity>> attachmentsByCable = new HashMap<>();
 
-    TraceNetwork(
-        FiberRepository fibers, FiberTerminationRepository terminations, OpticalConnectionRepository connections,
-        SpliceRepository splices, SplitterRepository splitters, SplitterPortRepository splitterPorts,
-        ServicePortRepository servicePorts, CustomerRepository customers, CableAttachmentRepository attachments
-    ) {
-        this.fibers = fibers;
-        this.terminations = terminations;
-        this.connections = connections;
-        this.splices = splices;
-        this.splitters = splitters;
-        this.splitterPorts = splitterPorts;
-        this.servicePorts = servicePorts;
-        this.customers = customers;
-        this.attachments = attachments;
+    TraceNetwork(List<FiberEntity> fibers, List<FiberTerminationEntity> terminations,
+                 List<OpticalConnectionEntity> connections, List<SpliceEntity> splices,
+                 List<SplitterEntity> splitters, List<SplitterPortEntity> splitterPorts,
+                 List<ServicePortEntity> servicePorts, List<CustomerEntity> customers,
+                 List<CableAttachmentEntity> attachments) {
+        fibers.forEach(fiber -> this.fibers.put(fiber.getId(), fiber));
+        for (FiberTerminationEntity termination : terminations) {
+            this.terminations.put(termination.getId(), termination);
+            terminationByFiberEnd.put(fiberEndKey(termination.getFiber().getId(), termination.getFiberEnd()), termination);
+            if (termination.getSplitterPort() != null) {
+                terminationBySplitterPort.put(termination.getSplitterPort().getId(), termination);
+            }
+            if (termination.getServicePort() != null) {
+                terminationByServicePort.put(termination.getServicePort().getId(), termination);
+            }
+        }
+        // Ordem por id: "a primeira" conexão é sempre a mesma, como nas consultas de antes.
+        connections.stream().sorted(Comparator.comparing(OpticalConnectionEntity::getId)).forEach(connection -> {
+            connectionByTermination.putIfAbsent(connection.getTerminationA().getId(), connection);
+            connectionByTermination.putIfAbsent(connection.getTerminationB().getId(), connection);
+            firstConnectionByBox.putIfAbsent(connection.getBox().getId(), connection);
+        });
+        for (SpliceEntity splice : splices) {
+            this.splices.put(splice.getId(), splice);
+            spliceByConnection.put(splice.getConnection().getId(), splice);
+        }
+        splitters.stream().sorted(Comparator.comparing(SplitterEntity::getId)).forEach(splitter -> {
+            this.splitters.put(splitter.getId(), splitter);
+            splittersByBox.computeIfAbsent(splitter.getBox().getId(), id -> new ArrayList<>()).add(splitter);
+        });
+        splitterPorts.stream().sorted(Comparator.comparing(SplitterPortEntity::getPortNumber)).forEach(port -> {
+            this.splitterPorts.put(port.getId(), port);
+            portsBySplitter.computeIfAbsent(port.getSplitter().getId(), id -> new ArrayList<>()).add(port);
+        });
+        for (ServicePortEntity port : servicePorts) {
+            if (port.getSplitterPort() != null) {
+                servicePortBySplitterPort.put(port.getSplitterPort().getId(), port);
+            }
+        }
+        for (CustomerEntity customer : customers) {
+            if (customer.getServicePort() != null) {
+                customerByServicePort.put(customer.getServicePort().getId(), customer);
+            }
+        }
+        attachments.stream().sorted(Comparator.comparing(CableAttachmentEntity::getSequenceNumber)).forEach(attachment ->
+            attachmentsByCable.computeIfAbsent(attachment.getCable().getId(), id -> new ArrayList<>()).add(attachment));
     }
 
-    // ---------- consultas ----------
+    private static String fiberEndKey(UUID fiberId, FiberEndEnum end) {
+        return fiberId + ":" + end.name();
+    }
+
+    // ---------- consultas (na memória) ----------
 
     FiberEntity fiber(UUID id) {
-        return fibers.findById(id).orElseThrow(notFound("Fiber"));
+        return found(fibers.get(id), "Fiber");
     }
 
     FiberTerminationEntity termination(UUID id) {
-        return terminations.findById(id).orElseThrow(notFound("Fiber end"));
+        return found(terminations.get(id), "Fiber end");
     }
 
     SpliceEntity splice(UUID id) {
-        return splices.findById(id).orElseThrow(notFound("Splice"));
+        return found(splices.get(id), "Splice");
     }
 
     SplitterEntity splitter(UUID id) {
-        return splitters.findById(id).orElseThrow(notFound("Splitter"));
+        return found(splitters.get(id), "Splitter");
     }
 
     SplitterPortEntity splitterPort(UUID id) {
-        return splitterPorts.findById(id).orElseThrow(notFound("Splitter port"));
+        return found(splitterPorts.get(id), "Splitter port");
     }
 
     FiberTerminationEntity end(FiberEntity fiber, FiberEndEnum end) {
-        return terminations.findByFiber_IdAndFiberEnd(fiber.getId(), end).orElseThrow(notFound("Fiber end"));
+        return found(terminationByFiberEnd.get(fiberEndKey(fiber.getId(), end)), "Fiber end");
     }
 
     FiberTerminationEntity otherEnd(FiberTerminationEntity termination) {
@@ -100,31 +141,30 @@ final class TraceNetwork {
 
     /** Ponta de fibra ligada à porta de splitter, ou nulo. */
     FiberTerminationEntity terminationOf(SplitterPortEntity port) {
-        return terminations.findBySplitterPort_Id(port.getId()).orElse(null);
+        return terminationBySplitterPort.get(port.getId());
     }
 
     /** Ponta de fibra que alimenta a porta de atendimento direto (sem splitter), ou nulo. */
     FiberTerminationEntity terminationOf(ServicePortEntity port) {
-        return terminations.findByServicePort_Id(port.getId()).orElse(null);
+        return terminationByServicePort.get(port.getId());
     }
 
     /** Porta de atendimento alimentada pela saída de splitter, ou nulo. */
     ServicePortEntity servicePortOf(SplitterPortEntity port) {
-        return servicePorts.findBySplitterPort_Id(port.getId()).orElse(null);
+        return servicePortBySplitterPort.get(port.getId());
     }
 
     /** Conexão óptica (fusão ou conector) que usa a ponta, ou nulo. */
     OpticalConnectionEntity connectionOf(FiberTerminationEntity termination) {
-        return connections.findFirstByTerminationA_IdOrTerminationB_Id(termination.getId(), termination.getId())
-            .orElse(null);
+        return connectionByTermination.get(termination.getId());
     }
 
     OpticalConnectionEntity firstConnectionOf(BoxAssetEntity box) {
-        return connections.findFirstByBox_IdOrderByIdAsc(box.getId()).orElse(null);
+        return firstConnectionByBox.get(box.getId());
     }
 
     List<SplitterPortEntity> portsOf(SplitterEntity splitter) {
-        return splitterPorts.findAllBySplitter_IdOrderByPortNumberAsc(splitter.getId());
+        return portsBySplitter.getOrDefault(splitter.getId(), List.of());
     }
 
     SplitterPortEntity inputOf(SplitterEntity splitter) {
@@ -146,13 +186,18 @@ final class TraceNetwork {
     }
 
     List<SplitterEntity> splittersOf(BoxAssetEntity box) {
-        return splitters.findAllByBox_Id(box.getId()).stream()
-            .sorted(Comparator.comparing(SplitterEntity::getId))
-            .toList();
+        return splittersByBox.getOrDefault(box.getId(), List.of());
     }
 
     CustomerEntity customerOf(ServicePortEntity port) {
-        return customers.findByServicePort_Id(port.getId()).orElse(null);
+        return customerByServicePort.get(port.getId());
+    }
+
+    private static <T> T found(T value, String entity) {
+        if (value == null) {
+            throw notFound(entity).get();
+        }
+        return value;
     }
 
     // ---------- rótulos ----------
@@ -189,14 +234,10 @@ final class TraceNetwork {
     // ---------- posições ----------
 
     /**
-     * Posição da ponta para o mapa: o equipamento onde ela está ligada. Ponta sem ligação usa o
-     * elemento de início (A) ou de fim (B) do cabo, quando o cabo tem esse elemento.
+     * Posição da ponta para o mapa: o equipamento onde ela está ligada. Ponta sem ligação usa a caixa
+     * do corte, num pedaço de fibra cortada, ou o elemento de início (A) ou de fim (B) do cabo.
      */
     List<CoordinateDto> positionOf(FiberTerminationEntity termination) {
-        OpticalConnectionEntity connection = connectionOf(termination);
-        if (connection != null) {
-            return single(boxLocation(connection.getBox()));
-        }
         if (termination.getSplitterPort() != null) {
             return single(boxLocation(termination.getSplitterPort().getSplitter().getBox()));
         }
@@ -206,12 +247,22 @@ final class TraceNetwork {
         if (termination.getOltPort() != null) {
             return single(oltLocation(termination.getOltPort()));
         }
+        OpticalConnectionEntity connection = connectionOf(termination);
+        if (connection != null) {
+            return single(boxLocation(connection.getBox()));
+        }
         return single(cableEndLocation(termination));
     }
 
     private CoordinateDto cableEndLocation(FiberTerminationEntity termination) {
+        // Pedaço de fibra cortada (sangria): a ponta livre fica na caixa do corte.
+        BoxAssetEntity cut = termination.getFiberEnd() == FiberEndEnum.A
+            ? termination.getFiber().getStartBox() : termination.getFiber().getEndBox();
+        if (cut != null) {
+            return boxLocation(cut);
+        }
         List<CableAttachmentEntity> elements =
-            attachments.findAllByCable_IdOrderBySequenceNumberAsc(termination.getFiber().getCable().getId());
+            attachmentsByCable.getOrDefault(termination.getFiber().getCable().getId(), List.of());
         if (elements.isEmpty()) {
             return null;
         }
@@ -225,20 +276,43 @@ final class TraceNetwork {
 
     // ---------- passos ----------
 
-    TraceStep cableStep(FiberEntity fiber) {
+    /**
+     * Passo de cabo: só o pedaço do traçado entre o lugar onde o sinal entra na fibra ({@code entry})
+     * e onde sai ({@code exit}), com o comprimento. Pedaço vazio (mesmo lugar, sem traçado): sem
+     * traçado nem comprimento. Sem {@code geometry}, o passo vai sem os dois (nada é consultado).
+     */
+    TraceStep cableStep(FiberTerminationEntity entry, FiberTerminationEntity exit, boolean geometry) {
+        FiberEntity fiber = entry.getFiber();
         CableAssetEntity cable = fiber.getCable();
+        LineString line = cable.getLocation();
+        var piece = geometry
+            ? CableSegments.between(line, locationOf(entry, line), locationOf(exit, line))
+            : java.util.Optional.<CableSegments.Segment>empty();
         return new TraceStep(TraceItemKindEnum.CABLE, cable.getId(), cable.getName(),
-            new FiberInfo(fiber.getColor(), fiber.getAbsoluteNumber(), fiber.getTube().getColor()),
-            null, GeometryMapper.fromLineString(cable.getLocation()));
+            new FiberInfo(fiber.getColor(), fiber.getAbsoluteNumber(), fiber.getTube().getColor()), null,
+            piece.map(segment -> GeometryMapper.fromLineString(segment.path())).orElse(null),
+            null, null, null, piece.map(CableSegments.Segment::lengthMeters).orElse(null), null);
+    }
+
+    /** Lugar da ponta ({@link #positionOf}); sem nenhum, a extremidade do traçado do lado da ponta. */
+    private Point locationOf(FiberTerminationEntity termination, LineString line) {
+        List<CoordinateDto> position = positionOf(termination);
+        if (position != null && !position.isEmpty()) {
+            return GeometryMapper.toPoint(position.get(0));
+        }
+        if (line == null || line.isEmpty()) {
+            return null;
+        }
+        return termination.getFiberEnd() == FiberEndEnum.A ? line.getStartPoint() : line.getEndPoint();
     }
 
     TraceStep boxStep(OpticalConnectionEntity connection) {
         BoxAssetEntity box = connection.getBox();
-        TracePosition position = splices.findByConnection_Id(connection.getId())
-            .map(splice -> new TracePosition(splice.getTray().getTrayNumber(), splice.getPositionNumber()))
-            .orElse(null);
+        SpliceEntity splice = spliceByConnection.get(connection.getId());
+        TracePosition position = splice == null ? null
+            : new TracePosition(splice.getTray().getTrayNumber(), splice.getPositionNumber());
         return new TraceStep(TraceItemKindEnum.BOX, box.getId(), box.getName(), null, position,
-            single(boxLocation(box)));
+            single(boxLocation(box)), null, null, null, null, connection.getAttenuationDb());
     }
 
     TraceStep oltPortStep(OltPortEntity port) {

@@ -27,6 +27,7 @@ import org.locationtech.jts.geom.Point;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import java.util.function.Function;
 
 import static com.geofiber.geofiber_backend.services.common.ServiceErrors.notFound;
@@ -116,6 +118,17 @@ public class ImpactService {
         return assemble(target, affected, null, olt.getId(), path -> path.upstream().cableIds());
     }
 
+    /** Quantos clientes com sinal cada porta PON atende (relatório de ocupação). */
+    public Map<UUID, Long> customersPerOltPort() {
+        Map<UUID, Long> counts = new HashMap<>();
+        for (CustomerPath path : loadPaths()) {
+            for (UUID portId : path.upstream().oltPortIds()) {
+                counts.merge(portId, 1L, Long::sum);
+            }
+        }
+        return counts;
+    }
+
     /**
      * Cabos entre o alvo e o cliente: os que o caminho atravessa antes de chegar ao alvo. Alvo fora da
      * ordem do caminho (a própria caixa do cliente, com a porta ligada direto a uma fibra) não tem nenhum.
@@ -134,10 +147,10 @@ public class ImpactService {
 
     /** Caminho UPSTREAM de cada cliente com sinal. Um cliente aparece uma vez, mesmo com vários caminhos. */
     private List<CustomerPath> loadPaths() {
-        return customers.findAllByStatusNotAndServicePortIsNotNull(CustomerStatusEnum.CANCELLED).stream()
-            .map(customer -> new CustomerPath(customer,
-                trace.upstreamOf(customer.getServicePort()),
-                customer.getServicePort().getBox().getId()))
+        List<CustomerEntity> active = customers.findAllByStatusNotAndServicePortIsNotNull(CustomerStatusEnum.CANCELLED);
+        List<UpstreamPath> paths = trace.upstreamOf(active.stream().map(CustomerEntity::getServicePort).toList());
+        return IntStream.range(0, active.size())
+            .mapToObj(i -> new CustomerPath(active.get(i), paths.get(i), active.get(i).getServicePort().getBox().getId()))
             .sorted(BY_CUSTOMER)
             .toList();
     }
@@ -162,12 +175,21 @@ public class ImpactService {
 
         List<CustomerPath> listed = affected.subList(0, Math.min(affected.size(), MAX_LISTED_CUSTOMERS));
 
+        // Uma passada nos listados: cada cliente vai para as caixas do seu caminho, na ordem de nome.
+        Map<UUID, List<ImpactCustomer>> customersByBox = new HashMap<>();
+        for (CustomerPath path : listed) {
+            ImpactCustomer customer = customerDto(path.customer());
+            for (UUID boxId : boxesOf(path)) {
+                customersByBox.computeIfAbsent(boxId, id -> new ArrayList<>()).add(customer);
+            }
+        }
         Map<UUID, BoxAssetEntity> boxById = new HashMap<>();
         boxes.findAllById(boxIds).forEach(box -> boxById.put(box.getId(), box));
         List<ImpactBox> boxList = boxIds.stream()
             .map(boxById::get)
             .sorted(BY_BOX)
-            .map(box -> boxEntry(box, listed))
+            .map(box -> new ImpactBox(box.getId(), box.getName(), point(box.getLocation()),
+                customersByBox.getOrDefault(box.getId(), List.of())))
             .filter(entry -> !entry.customers().isEmpty())
             .toList();
 
@@ -190,14 +212,6 @@ public class ImpactService {
             cableList,
             affected.size() > MAX_LISTED_CUSTOMERS
         );
-    }
-
-    private static ImpactBox boxEntry(BoxAssetEntity box, List<CustomerPath> listed) {
-        List<ImpactCustomer> inBox = listed.stream()
-            .filter(path -> boxesOf(path).contains(box.getId()))
-            .map(path -> customerDto(path.customer()))
-            .toList();
-        return new ImpactBox(box.getId(), box.getName(), point(box.getLocation()), inBox);
     }
 
     /** Caixas por onde o sinal do cliente passa: as do caminho e a da própria porta de atendimento. */

@@ -16,6 +16,7 @@ import com.geofiber.geofiber_backend.enums.FiberEndEnum;
 import com.geofiber.geofiber_backend.enums.PortDirectionEnum;
 import com.geofiber.geofiber_backend.enums.trace.TraceBranchStatusEnum;
 import com.geofiber.geofiber_backend.enums.trace.TraceBreakReasonEnum;
+import com.geofiber.geofiber_backend.enums.trace.TraceItemKindEnum;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -32,10 +33,22 @@ import java.util.UUID;
  * uma quebra encerra o caminho sem estado extra.
  */
 final class TraceWalk {
-    static final int MAX_STEPS = 50;
-
     private final TraceNetwork net;
     private final Set<UUID> visited;
+    private final int maxSteps;
+    /** Passo de onde o próximo passo vem (pai na árvore); nulo no começo. */
+    private String current;
+    /** Saída do splitter que o próximo passo abre, quando ele é o primeiro de um ramo. */
+    private Integer pendingOutput;
+    /** Perda da saída do splitter, posta no primeiro passo do ramo. */
+    private Double pendingAttenuation;
+    /** O resumo {@code branches} vem só do primeiro splitter da descida. */
+    private boolean branchesRecorded;
+    private boolean depthLimitReported;
+    /** Saída do primeiro splitter que está sendo andada; marca as quebras dela. Nula no tronco. */
+    private Integer currentBranch;
+    /** Calcular o pedaço de cabo de cada passo (o impacto não usa e desliga). */
+    private boolean geometry = true;
     private final List<TraceStep> steps = new ArrayList<>();
     private final List<TraceBreak> breaks = new ArrayList<>();
     private final List<TraceCustomer> customers = new ArrayList<>();
@@ -46,14 +59,18 @@ final class TraceWalk {
     private final Set<UUID> oltPortIds = new HashSet<>();
     /** Cabos e caixas na ordem em que o caminho passa (ver {@link UpstreamPath#order()}). */
     private final List<UUID> order = new ArrayList<>();
-    /** Clientes e problemas das saídas de splitters aninhados, que não aparecem na lista. */
-    private int hiddenCustomers;
-    private boolean hiddenBroken;
     private boolean reachedOlt;
 
-    TraceWalk(TraceNetwork net, Set<UUID> visited) {
+    TraceWalk(TraceNetwork net, Set<UUID> visited, int maxSteps) {
         this.net = net;
         this.visited = visited;
+        this.maxSteps = maxSteps;
+    }
+
+    /** Sem o pedaço de cabo nos passos: para quem só precisa do caminho (impacto). */
+    TraceWalk withoutGeometry() {
+        this.geometry = false;
+        return this;
     }
 
     List<TraceStep> steps() {
@@ -81,18 +98,13 @@ final class TraceWalk {
         return new UpstreamPath(cableIds, boxIds, oltIds, oltPortIds, order);
     }
 
-    /** Clientes alcançados, contando também os de saídas aninhadas. */
+    /** Clientes alcançados na árvore inteira. */
     int customerTotal() {
-        return customers.size() + hiddenCustomers;
-    }
-
-    /** Há alguma quebra que não seja só "porta sem cliente"? Sinal de saída quebrada. */
-    boolean hasProblem() {
-        return hiddenBroken || breaks.stream().anyMatch(item -> item.reason() != TraceBreakReasonEnum.NO_CUSTOMER);
+        return customers.size();
     }
 
     boolean hasAnyBreak() {
-        return hiddenBroken || !breaks.isEmpty();
+        return !breaks.isEmpty();
     }
 
     // ---------- pontos de partida ----------
@@ -117,7 +129,7 @@ final class TraceWalk {
         FiberTerminationEntity b = net.end(fiber, FiberEndEnum.B);
         visited.add(a.getId());
         visited.add(b.getId());
-        if (addStep(net.cableStep(fiber))) {
+        if (addStep(upstream ? net.cableStep(b, a, geometry) : net.cableStep(a, b, geometry))) {
             attach(upstream ? a : b);
         }
     }
@@ -135,21 +147,54 @@ final class TraceWalk {
 
     /** Entrada de splitter sem sinal (usado quando o ponto de partida é o próprio splitter). */
     void noSignal(TraceItem at) {
-        breaks.add(new TraceBreak(TraceBreakReasonEnum.NO_SIGNAL, at));
+        addBreak(new TraceBreak(TraceBreakReasonEnum.NO_SIGNAL, at));
     }
 
-    /** Descida pelo splitter: um resumo por saída, na numeração 1..N. */
+    /**
+     * Descida pelo splitter: segue por cada saída, na numeração 1..N, como filha do passo corrente.
+     * No primeiro splitter da descida, também resume cada saída em {@code branches}.
+     */
     void summarizeOutputs(SplitterEntity splitter) {
+        boolean record = !branchesRecorded;
+        branchesRecorded = true;
+        String parent = current;
         for (SplitterPortEntity output : net.outputsOf(splitter)) {
-            TraceWalk branch = new TraceWalk(net, visited);
-            branch.outputDown(output);
-            int count = branch.customerTotal();
-            TraceBranchStatusEnum status = count > 0 ? TraceBranchStatusEnum.CUSTOMERS
-                : branch.hasProblem() ? TraceBranchStatusEnum.BROKEN : TraceBranchStatusEnum.FREE;
-            branches.add(new TraceBranch(output.getPortNumber() - 1, status, count, output.getId()));
-            hiddenCustomers += count;
-            hiddenBroken |= status == TraceBranchStatusEnum.BROKEN;
+            int customersBefore = customers.size();
+            int breaksBefore = breaks.size();
+            int stepsBefore = steps.size();
+            current = parent;
+            pendingOutput = output.getPortNumber() - 1;
+            pendingAttenuation = output.getAttenuationDb();
+            if (record) {
+                currentBranch = pendingOutput;
+            }
+            outputDown(output);
+            pendingOutput = null;
+            pendingAttenuation = null;
+            if (record) {
+                currentBranch = null;
+                int count = customers.size() - customersBefore;
+                TraceBranchStatusEnum status = depthLimitReported ? TraceBranchStatusEnum.TRUNCATED
+                    : branchStatus(count, breaks.subList(breaksBefore, breaks.size()), steps.subList(stepsBefore, steps.size()));
+                branches.add(new TraceBranch(output.getPortNumber() - 1, status, count, output.getId()));
+            }
         }
+        current = parent;
+    }
+
+    /** Cliente alcançado; senão quebra de verdade (não só porta vazia); senão passou por cabo; senão livre. */
+    private static TraceBranchStatusEnum branchStatus(int customerCount, List<TraceBreak> branchBreaks,
+                                                      List<TraceStep> branchSteps) {
+        if (customerCount > 0) {
+            return TraceBranchStatusEnum.CUSTOMERS;
+        }
+        if (branchBreaks.stream().anyMatch(item -> item.reason() != TraceBreakReasonEnum.NO_CUSTOMER)) {
+            return TraceBranchStatusEnum.BROKEN;
+        }
+        if (branchSteps.stream().anyMatch(step -> step.kind() == TraceItemKindEnum.CABLE)) {
+            return TraceBranchStatusEnum.CONNECTED;
+        }
+        return TraceBranchStatusEnum.FREE;
     }
 
     /** Subida que atravessa o splitter pela saída: passa pelo splitter e segue pela entrada. */
@@ -179,7 +224,7 @@ final class TraceWalk {
             noSignal(net.portItem(output));
         }
         if (!visited.add(termination.getId())) {
-            breaks.add(loopAt(termination));
+            addBreak(loopAt(termination));
             return;
         }
         cross(termination);
@@ -190,13 +235,13 @@ final class TraceWalk {
     /** Atravessa a fibra da ponta até a ponta irmã e segue por ela. */
     void cross(FiberTerminationEntity termination) {
         FiberTerminationEntity other = net.otherEnd(termination);
-        if (!addStep(net.cableStep(termination.getFiber()))) {
+        if (!addStep(net.cableStep(termination, other, geometry))) {
             return;
         }
         cableIds.add(termination.getFiber().getCable().getId());
         order.add(termination.getFiber().getCable().getId());
         if (!visited.add(other.getId())) {
-            breaks.add(loopAt(other));
+            addBreak(loopAt(other));
             return;
         }
         attach(other);
@@ -222,7 +267,7 @@ final class TraceWalk {
         }
         OpticalConnectionEntity connection = net.connectionOf(termination);
         if (connection == null) {
-            breaks.add(new TraceBreak(TraceBreakReasonEnum.NO_CONNECTION, net.endItem(termination)));
+            addBreak(new TraceBreak(TraceBreakReasonEnum.NO_CONNECTION, net.endItem(termination)));
             return;
         }
         FiberTerminationEntity partner = connection.getTerminationA().getId().equals(termination.getId())
@@ -233,7 +278,7 @@ final class TraceWalk {
         boxIds.add(connection.getBox().getId());
         order.add(connection.getBox().getId());
         if (!visited.add(partner.getId())) {
-            breaks.add(loopAt(partner));
+            addBreak(loopAt(partner));
             return;
         }
         cross(partner);
@@ -258,7 +303,7 @@ final class TraceWalk {
             return;
         }
         if (!visited.add(termination.getId())) {
-            breaks.add(loopAt(termination));
+            addBreak(loopAt(termination));
             return;
         }
         cross(termination);
@@ -271,7 +316,7 @@ final class TraceWalk {
         }
         CustomerEntity customer = net.customerOf(servicePort);
         if (customer == null) {
-            breaks.add(new TraceBreak(TraceBreakReasonEnum.NO_CUSTOMER, TraceNetwork.itemOf(step)));
+            addBreak(new TraceBreak(TraceBreakReasonEnum.NO_CUSTOMER, TraceNetwork.itemOf(step)));
         } else {
             customers.add(new TraceCustomer(customer.getId(), customer.getName()));
         }
@@ -279,14 +324,29 @@ final class TraceWalk {
 
     // ---------- registro ----------
 
-    /** Acrescenta um passo; no limite, registra a quebra e devolve falso. */
+    /**
+     * Acrescenta um passo como filho do corrente, que passa a ser ele. No limite, registra a quebra
+     * (uma vez só na resposta) e devolve falso.
+     */
     private boolean addStep(TraceStep step) {
-        if (steps.size() >= MAX_STEPS) {
-            breaks.add(new TraceBreak(TraceBreakReasonEnum.DEPTH_LIMIT, TraceNetwork.itemOf(step)));
+        if (steps.size() >= maxSteps) {
+            if (!depthLimitReported) {
+                depthLimitReported = true;
+                addBreak(new TraceBreak(TraceBreakReasonEnum.DEPTH_LIMIT, TraceNetwork.itemOf(step)));
+            }
             return false;
         }
-        steps.add(step);
+        String stepId = String.valueOf(steps.size());
+        steps.add(step.inTree(stepId, current, pendingOutput, pendingAttenuation));
+        current = stepId;
+        pendingOutput = null;
+        pendingAttenuation = null;
         return true;
+    }
+
+    /** Registra a quebra marcada com a saída do primeiro splitter em que ela aconteceu. */
+    private void addBreak(TraceBreak item) {
+        breaks.add(new TraceBreak(item.reason(), item.at(), currentBranch));
     }
 
     private TraceBreak loopAt(FiberTerminationEntity termination) {

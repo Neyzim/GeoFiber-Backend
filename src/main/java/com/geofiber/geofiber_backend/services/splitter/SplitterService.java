@@ -146,15 +146,46 @@ public class SplitterService {
         return toResponse(port, linked, servicePort);
     }
 
-    /** Só {@code balanced} pode mudar; a razão define as portas e é imutável; {@code connectorized} é ignorado. */
+    /**
+     * Muda {@code balanced} e, quando vier, {@code connectorized} (RN-24): a razão define as portas e é
+     * imutável. Trocar o tipo exige saídas sem fibra e sem cliente; para clientes cria uma porta de
+     * atendimento por saída (só em CTO), para fusões apaga as portas de atendimento (vazias).
+     */
     public SplitterResponse update(UUID boxId, UUID splitterId, SplitterRequest request) {
         SplitterEntity splitter = getSplitter(boxId, splitterId);
         if (request.ratio() != splitter.getRatio()) {
             throw badRequest("Splitter ratio cannot be changed");
         }
+        List<SplitterPortEntity> ports = splitterPortRepository.findAllBySplitter_IdOrderByPortNumberAsc(splitterId);
+        if (request.connectorized() != null && request.connectorized() != splitter.isConnectorized()) {
+            switchType(splitter, ports, request.connectorized());
+        }
         splitter.setBalanced(request.balanced());
         splitterRepository.flush();
-        return toResponse(splitter, splitterPortRepository.findAllBySplitter_IdOrderByPortNumberAsc(splitterId));
+        return toResponse(splitter, ports);
+    }
+
+    private void switchType(SplitterEntity splitter, List<SplitterPortEntity> ports, boolean connectorized) {
+        if (connectorized) {
+            ServicePortService.requireCto(splitter.getBox());
+        }
+        List<SplitterPortEntity> outputs = ports.stream()
+            .filter(port -> port.getDirection() == PortDirectionEnum.OUTPUT).toList();
+        List<UUID> outputIds = outputs.stream().map(SplitterPortEntity::getId).toList();
+        List<ServicePortEntity> servicePorts = servicePortRepository.findAllBySplitterPort_IdIn(outputIds);
+        boolean inUse = !terminationRepository.findAllBySplitterPort_IdIn(outputIds).isEmpty()
+            || !customerRepository.findAllByServicePort_IdIn(
+                servicePorts.stream().map(ServicePortEntity::getId).toList()).isEmpty();
+        if (inUse) {
+            throw conflict("Splitter outputs are in use");
+        }
+        splitter.setConnectorized(connectorized);
+        if (connectorized) {
+            servicePortService.createForSplitterOutputs(splitter.getBox(), outputs);
+        } else {
+            servicePortRepository.deleteAll(servicePorts);
+            outputs.forEach(output -> output.setStatus(PortStatusEnum.FREE));
+        }
     }
 
     /**

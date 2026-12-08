@@ -48,6 +48,8 @@ public class SecurityConfig {
                 // Dono da plataforma: gestão de provedores. O token só de plataforma não alcança a rede.
                 .requestMatchers("/api/v1/platform/**").hasRole("PLATFORM")
                 .requestMatchers("/api/v1/auth/me").authenticated()
+                // Trocar a própria senha: qualquer sessão, inclusive Visualizador e dono da plataforma (RN-45).
+                .requestMatchers(HttpMethod.PUT, "/api/v1/auth/password").authenticated()
                 // Leitura para qualquer papel; escrita só para quem edita (RT-15, RN-43).
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/switch-tenant").hasAnyRole("ADMIN", "MEMBER", "VIEWER")
                 .requestMatchers(HttpMethod.GET, "/**").hasAnyRole("ADMIN", "MEMBER", "VIEWER")

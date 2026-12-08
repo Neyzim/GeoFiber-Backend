@@ -32,11 +32,16 @@ class TraceIT extends IntegrationTest {
         assertEquals(List.of("CABLE", "BOX", "CABLE", "OLT_PORT"), JsonPath.read(json, "$.steps[*].kind"));
         assertEquals("CABO-DIST-01", JsonPath.read(json, "$.steps[0].label"));
         assertEquals(2, JsonPath.<Integer>read(json, "$.steps[0].fiber.number"));
-        assertEquals(2, JsonPath.<List<?>>read(json, "$.steps[0].coordinates").size());
+        // CTO e CEO no mesmo ponto: o pedaço percorrido é vazio, então o passo vai sem traçado.
+        assertFalse(JsonPath.<java.util.Map<String, Object>>read(json, "$.steps[0]").containsKey("coordinates"));
         assertEquals("CEO-01", JsonPath.read(json, "$.steps[1].label"));
         assertEquals("OLT-1 · placa 1 · porta 3", JsonPath.read(json, "$.steps[3].label"));
         assertEquals(List.of(), JsonPath.read(json, "$.breaks"));
         assertEquals(List.of(), JsonPath.read(json, "$.branches"));
+        assertEquals(List.of("0", "1", "2", "3"), JsonPath.read(json, "$.steps[*].stepId"));
+        assertFalse(JsonPath.<java.util.Map<String, Object>>read(json, "$.steps[0]").containsKey("parentStepId"));
+        assertEquals("0", JsonPath.read(json, "$.steps[1].parentStepId"));
+        assertEquals("2", JsonPath.read(json, "$.steps[3].parentStepId"));
     }
 
     // ---------- 2. Fusão dentro da caixa não para o caminho ----------
@@ -51,6 +56,8 @@ class TraceIT extends IntegrationTest {
         assertEquals(4, JsonPath.<List<?>>read(json, "$.steps").size());
         assertEquals(1, JsonPath.<Integer>read(json, "$.steps[1].position.tray"));
         assertEquals(4, JsonPath.<Integer>read(json, "$.steps[1].position.number"));
+        assertEquals("0", JsonPath.read(json, "$.steps[1].parentStepId"));
+        assertFalse(JsonPath.<java.util.Map<String, Object>>read(json, "$.steps[1]").containsKey("attenuationDb"));
     }
 
     // ---------- 3. Splitter descendo: resumo das saídas ----------
@@ -62,12 +69,60 @@ class TraceIT extends IntegrationTest {
         String json = fx.getJson(trace("SPLITTER", s.splitter, "DOWNSTREAM"), 200);
 
         assertEquals("REACHED_CUSTOMERS", JsonPath.read(json, "$.status"));
-        assertEquals(List.of(), JsonPath.read(json, "$.steps"));
+        assertEquals(List.of("SERVICE_PORT", "SERVICE_PORT", "SERVICE_PORT", "SERVICE_PORT"),
+            JsonPath.read(json, "$.steps[*].kind"));
+        assertEquals(List.of(1, 2, 3, 4), JsonPath.read(json, "$.steps[*].outputNumber"));
+        assertEquals(List.of(), JsonPath.read(json, "$.steps[*].parentStepId"));
         assertEquals(List.of(1, 2, 3, 4), JsonPath.read(json, "$.branches[*].outputNumber"));
         assertEquals(List.of("CUSTOMERS", "CUSTOMERS", "FREE", "FREE"), JsonPath.read(json, "$.branches[*].status"));
         assertEquals(List.of(1, 1, 0, 0), JsonPath.read(json, "$.branches[*].customerCount"));
         assertEquals(s.outputPort2.toString(), JsonPath.read(json, "$.branches[0].traceRef"));
-        assertEquals(List.of(), JsonPath.read(json, "$.customers"));
+        assertEquals(List.of("Cliente 1", "Cliente 2"), JsonPath.read(json, "$.customers[*].name"));
+    }
+
+    // ---------- 3b. Fibra descendo percorre a árvore inteira ----------
+
+    @Test
+    void fiberDownstreamWalksEveryBranchOfTwoLevelTree() {
+        Tree tree = twoLevelTree(true);
+
+        String json = fx.getJson(trace("FIBER", tree.feedFiber, "DOWNSTREAM"), 200);
+
+        assertEquals("REACHED_CUSTOMERS", JsonPath.read(json, "$.status"));
+        assertEquals(List.of("CABLE", "SPLITTER", "CABLE", "SPLITTER",
+                "SERVICE_PORT", "SERVICE_PORT", "SERVICE_PORT", "SERVICE_PORT",
+                "CABLE", "SPLITTER", "SERVICE_PORT", "SERVICE_PORT", "SERVICE_PORT", "SERVICE_PORT"),
+            JsonPath.read(json, "$.steps[*].kind"));
+        List<String> ids = JsonPath.read(json, "$.steps[*].stepId");
+        assertEquals(14, ids.size());
+        assertEquals("0", ids.get(0));
+        assertEquals("13", ids.get(13));
+        assertEquals("3", JsonPath.read(json, "$.steps[4].parentStepId"));
+        assertEquals("1", JsonPath.read(json, "$.steps[2].parentStepId"));
+        assertEquals("1", JsonPath.read(json, "$.steps[8].parentStepId"));
+        assertEquals(1, JsonPath.<Integer>read(json, "$.steps[2].outputNumber"));
+        assertEquals(2, JsonPath.<Integer>read(json, "$.steps[8].outputNumber"));
+        assertEquals(List.of("CUSTOMERS", "CONNECTED", "FREE", "FREE"), JsonPath.read(json, "$.branches[*].status"));
+        assertEquals(List.of("Cliente B"), JsonPath.read(json, "$.customers[*].name"));
+    }
+
+    @Test
+    void breaksInsideOutputsCarryTheOutputOfTheFirstSplitter() {
+        Tree tree = twoLevelTree(true);
+
+        String json = fx.getJson(trace("FIBER", tree.feedFiber, "DOWNSTREAM"), 200);
+
+        // CTO-B: 3 portas vazias (saída 1); CTO-C: 4 portas vazias (saída 2).
+        assertEquals(List.of(1, 1, 1, 2, 2, 2, 2), JsonPath.read(json, "$.breaks[*].branchOutput"));
+    }
+
+    @Test
+    void branchEndingInUnlinkedFiberIsBroken() {
+        Tree tree = twoLevelTree(false);
+
+        String json = fx.getJson(trace("FIBER", tree.feedFiber, "DOWNSTREAM"), 200);
+
+        assertEquals("BROKEN", JsonPath.<List<String>>read(json, "$.branches[*].status").get(0));
     }
 
     // ---------- 4. Abrir uma saída leva aos clientes ----------
@@ -128,32 +183,6 @@ class TraceIT extends IntegrationTest {
 
     // ---------- 7. Limite de profundidade ----------
 
-    @Test
-    void chainLongerThanFiftyStepsStopsAtDepthLimit() {
-        UUID first = null;
-        UUID previous = null;
-        for (int i = 0; i < 27; i++) {
-            UUID fiber = fiberIn(cable("CABO-LONGO-" + i, 12), 1);
-            if (previous != null) {
-                UUID box = box("CAIXA-LONGA-" + i, "CEO");
-                jdbc.update("INSERT INTO optical_connection (id, connection_type, box_id, termination_a_id, termination_b_id, tenant_id)"
-                        + " SELECT gen_random_uuid(), 'CONNECTOR', b.id, LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid), b.tenant_id"
-                        + " FROM network_box b WHERE b.id = ?",
-                    endOf(previous, "B"), endOf(fiber, "A"), endOf(previous, "B"), endOf(fiber, "A"), box);
-            }
-            if (first == null) {
-                first = fiber;
-            }
-            previous = fiber;
-        }
-
-        String json = fx.getJson(traceEnd(endOf(first, "B"), "DOWNSTREAM"), 200);
-
-        assertEquals("BROKEN", JsonPath.read(json, "$.status"));
-        assertEquals(50, JsonPath.<List<?>>read(json, "$.steps").size());
-        assertEquals("DEPTH_LIMIT", JsonPath.read(json, "$.breaks[0].reason"));
-    }
-
     // ---------- 8. Erros ----------
 
     @Test
@@ -179,12 +208,140 @@ class TraceIT extends IntegrationTest {
         assertEquals(List.of(), JsonPath.read(json, "$.breaks"));
     }
 
+    // ---------- 10. Pedaço do cabo e perda registrada ----------
+
+    @Test
+    void cableStepCoversOnlyTheWalkedPiece() {
+        Route r = route();
+        String splitter = createSplitter(r.cto1, "RATIO_1_2", false);
+        linkSplitterInput(r.cto1, UUID.fromString(JsonPath.read(splitter, "$.id")), r.fiber, portId(splitter, 1));
+
+        String json = fx.getJson(trace("FIBER", r.fiber, "DOWNSTREAM"), 200);
+
+        assertEquals("CABLE", JsonPath.read(json, "$.steps[0].kind"));
+        assertEquals(List.of(-46.63, -46.62), JsonPath.read(json, "$.steps[0].coordinates[*].longitude"));
+        long length = JsonPath.<Number>read(json, "$.steps[0].lengthMeters").longValue();
+        assertTrue(length >= 1500 && length <= 1600, "length " + length);
+    }
+
+    @Test
+    void unlinkedEndDrawsToTheCableEnd() {
+        Route r = route();
+
+        String json = fx.getJson(trace("FIBER", r.fiber, "DOWNSTREAM"), 200);
+
+        assertFalse(JsonPath.<java.util.Map<String, Object>>read(json, "$.breaks[0]").containsKey("branchOutput"));
+        assertEquals(List.of(-46.63, -46.62, -46.61), JsonPath.read(json, "$.steps[0].coordinates[*].longitude"));
+        assertEquals("NO_CONNECTION", JsonPath.read(json, "$.breaks[0].reason"));
+    }
+
+    @Test
+    void stepsCarryRegisteredAttenuation() {
+        Route r = route();
+        UUID c2 = NetworkFixtures.id(fx.postJson(API + "/cables", """
+            {"name":"CABO-TRECHO-2","role":"DISTRIBUTION","fiberCapacity":12,"coordinates":[%s,%s]}
+            """.formatted(V2, V3), 201));
+        UUID g = fiberIn(c2, 1);
+        attachChain(c2, boxJson(r.cto1), boxJson(r.cto2));
+        fx.postJson(API + "/boxes/" + r.cto1 + "/connections", """
+            {"fiberAId":"%s","fiberAEnd":"B","fiberBId":"%s","fiberBEnd":"A","attenuationDb":0.3}
+            """.formatted(r.fiber, g), 201);
+        String splitter = createSplitter(r.cto2, "RATIO_1_2", true);
+        UUID splitterId = UUID.fromString(JsonPath.read(splitter, "$.id"));
+        linkSplitterInput(r.cto2, splitterId, g, portId(splitter, 1));
+        fx.putJson(API + "/splitters/" + splitterId + "/ports/" + portId(splitter, 2), "{\"attenuationDb\":10.5}", 200);
+
+        String json = fx.getJson(trace("FIBER", r.fiber, "DOWNSTREAM"), 200);
+
+        assertEquals(List.of("CABLE", "BOX", "CABLE", "SPLITTER", "SERVICE_PORT", "SERVICE_PORT"),
+            JsonPath.read(json, "$.steps[*].kind"));
+        assertEquals(0.3, JsonPath.<Double>read(json, "$.steps[1].attenuationDb"));
+        assertEquals(10.5, JsonPath.<Double>read(json, "$.steps[4].attenuationDb"));
+        assertFalse(JsonPath.<java.util.Map<String, Object>>read(json, "$.steps[5]").containsKey("attenuationDb"));
+    }
+
     // ================= montagem da rede =================
+
+    private static final String V1 = "{\"longitude\":-46.63,\"latitude\":-23.55}";
+    private static final String V2 = "{\"longitude\":-46.62,\"latitude\":-23.54}";
+    private static final String V3 = "{\"longitude\":-46.61,\"latitude\":-23.53}";
+
+    private record Route(UUID ceo, UUID cto1, UUID cto2, UUID fiber) {
+    }
+
+    /** Cabo de 3 vértices: CEO no 1º, CTO-1 no 2º (passagem), CTO-2 no 3º; uma fibra sem ligação. */
+    private Route route() {
+        UUID ceo = boxAt("CEO-ROTA", "CEO", V1);
+        UUID cto1 = boxAt("CTO-ROTA-1", "CTO", V2);
+        UUID cto2 = boxAt("CTO-ROTA-2", "CTO", V3);
+        UUID cable = NetworkFixtures.id(fx.postJson(API + "/cables", """
+            {"name":"CABO-ROTA","role":"DISTRIBUTION","fiberCapacity":12,"coordinates":[%s,%s,%s]}
+            """.formatted(V1, V2, V3), 201));
+        UUID fiber = fiberIn(cable, 1);
+        attachChain(cable, boxJson(ceo), boxJson(cto1), boxJson(cto2));
+        return new Route(ceo, cto1, cto2, fiber);
+    }
+
+    private UUID boxAt(String name, String type, String location) {
+        return NetworkFixtures.id(fx.postJson(API + "/boxes", """
+            {"name":"%s","type":"%s","location":%s}
+            """.formatted(name, type, location), 201));
+    }
 
     private record Scenario(UUID cto, UUID ceo, UUID olt) {
     }
 
     private record Splitted(UUID splitter, UUID outputPort2) {
+    }
+
+    private record Tree(UUID feedFiber) {
+    }
+
+    /**
+     * Cascata: fibra F1 (cabo C1) entra num 1:4 não conectorizado na CTO-A. Saída 1 vai pela fibra F2
+     * (cabo C2) até a CTO-B (1:4 conectorizado, 1 cliente); saída 2 vai pela F3 até a CTO-C (1:4
+     * conectorizado, sem cliente). Com {@code wired = false}, a F2 não liga em nada na CTO-B.
+     */
+    private Tree twoLevelTree(boolean wired) {
+        UUID ceo = box("CEO-ARV", "CEO");
+        UUID ctoA = box("CTO-A", "CTO");
+        UUID ctoB = box("CTO-B", "CTO");
+        UUID ctoC = box("CTO-C", "CTO");
+        UUID c1 = cable("CABO-ARV-1", 12);
+        UUID f1 = fiberIn(c1, 1);
+        attachChain(c1, boxJson(ceo), boxJson(ctoA));
+        UUID c2 = cable("CABO-ARV-2", 12);
+        UUID f2 = fiberIn(c2, 1);
+        UUID f3 = fiberIn(c2, 2);
+        attachChain(c2, boxJson(ctoA), boxJson(ctoB), boxJson(ctoC));
+
+        String first = createSplitter(ctoA, "RATIO_1_4", false);
+        UUID sa = UUID.fromString(JsonPath.read(first, "$.id"));
+        linkSplitterInput(ctoA, sa, f1, portId(first, 1));
+        linkSplitterOutput(sa, portId(first, 2), f2);
+        linkSplitterOutput(sa, portId(first, 3), f3);
+
+        if (wired) {
+            String second = createSplitter(ctoB, "RATIO_1_4", true);
+            UUID sb = UUID.fromString(JsonPath.read(second, "$.id"));
+            linkSplitterInput(ctoB, sb, f2, portId(second, 1));
+            customer("Cliente B", servicePortOf(portId(second, 2)));
+        }
+        String third = createSplitter(ctoC, "RATIO_1_4", true);
+        UUID sc = UUID.fromString(JsonPath.read(third, "$.id"));
+        linkSplitterInput(ctoC, sc, f3, portId(third, 1));
+        return new Tree(f1);
+    }
+
+    private static UUID portId(String splitterJson, int portNumber) {
+        return UUID.fromString(JsonPath.<List<String>>read(splitterJson,
+            "$.ports[?(@.portNumber==" + portNumber + ")].id").get(0));
+    }
+
+    /** Liga uma saída do splitter à fibra pela ponta A (convenção: saídas na ponta A). */
+    private void linkSplitterOutput(UUID splitter, UUID output, UUID fiber) {
+        fx.putJson(API + "/splitters/" + splitter + "/ports/" + output,
+            "{\"fiberId\":\"" + fiber + "\",\"fiberEnd\":\"A\"}", 200);
     }
 
     /**

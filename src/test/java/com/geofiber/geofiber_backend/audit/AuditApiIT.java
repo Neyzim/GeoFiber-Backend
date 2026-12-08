@@ -306,6 +306,25 @@ class AuditApiIT extends IntegrationTest {
     }
 
     @Test
+    void fiberCutShowsThePieceLimitsWithApiNames() throws Exception {
+        UUID cable = fx.cable(12);
+        UUID fiber = fx.fiber(fx.tube(cable, 1, 12), 1, 1);
+        UUID start = fx.box("CEO", null, null);
+        UUID cut = fx.box("CEO", null, null);
+        UUID end = fx.box("CEO", null, null);
+        fx.putJson(API + "/cables/" + cable + "/attachments", """
+            [{"role":"START","boxId":"%s"},{"role":"PASS_THROUGH","boxId":"%s"},{"role":"END","boxId":"%s"}]
+            """.formatted(start, cut, end), 200);
+        fx.postJson(API + "/fibers/" + fiber + "/cuts", "{\"boxId\":\"" + cut + "\"}", 201);
+
+        List<Map<String, Object>> fibers = itemsOfKind(detail(JsonPath.read(list(""), "$.items[0].id")), "FIBER");
+        assertThat(fibers).anySatisfy(item ->
+            assertThat(asMap(item.get("after"))).containsEntry("endBoxId", cut.toString()).doesNotContainKey("end_box_id"));
+        assertThat(fibers).anySatisfy(item ->
+            assertThat(asMap(item.get("after"))).containsEntry("startBoxId", cut.toString()).doesNotContainKey("start_box_id"));
+    }
+
+    @Test
     void rowCreatedAndDeletedInTheSameActionHasLabelAndParent() throws Exception {
         UUID cable = UUID.randomUUID();
         UUID tube = UUID.randomUUID();

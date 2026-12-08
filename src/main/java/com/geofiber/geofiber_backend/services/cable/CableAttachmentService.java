@@ -58,6 +58,7 @@ public class CableAttachmentService {
     public List<CableAttachmentResponse> replace(UUID cableId, List<CableAttachmentRequest> request) {
         CableAssetEntity cable = cableRepository.findById(cableId).orElseThrow(notFound("Cable"));
         validateShape(request);
+        requireCutBoxesKept(cableId, request);
 
         for (CableAttachmentEntity current : attachmentRepository.findAllByCable_IdOrderBySequenceNumberAsc(cableId)) {
             boolean kept = request.stream().anyMatch(item -> sameElement(current, item));
@@ -72,6 +73,34 @@ public class CableAttachmentService {
             .toList();
         attachmentRepository.saveAllAndFlush(created);
         return created.stream().map(this::toResponse).toList();
+    }
+
+    /**
+     * Fibra cortada (RN-46): as caixas de corte continuam na lista como passagem e na mesma ordem
+     * entre si; senão os pedaços deixariam de fazer sentido.
+     */
+    private void requireCutBoxesKept(UUID cableId, List<CableAttachmentRequest> request) {
+        List<UUID> cutBoxes = fiberRepository.findCutBoxIds(cableId);
+        if (cutBoxes.isEmpty()) {
+            return;
+        }
+        List<CableAttachmentEntity> current = attachmentRepository.findAllByCable_IdOrderBySequenceNumberAsc(cableId);
+        List<UUID> inOrder = cutBoxes.stream()
+            .sorted(java.util.Comparator.comparingInt(boxId -> FiberCutService.indexOf(current, boxId)))
+            .toList();
+        int last = -1;
+        for (UUID boxId : inOrder) {
+            int at = -1;
+            for (int i = 0; i < request.size(); i++) {
+                if (boxId.equals(request.get(i).boxId())) {
+                    at = i;
+                }
+            }
+            if (at <= last || request.get(at).role() != CableAttachmentRoleEnum.PASS_THROUGH) {
+                throw conflict("Cable has fibers cut at a box that would leave or move");
+            }
+            last = at;
+        }
     }
 
     @Transactional(readOnly = true)

@@ -10,6 +10,6 @@ public record SplitterRequest(
     @Schema(description = "Ignorado quando `connectorized` vier. Gera uma porta de atendimento por saída. "
         + "Padrão: true em CTO, false nas demais") Boolean createServicePorts,
     @Schema(description = "Conectorizado: cada saída vira uma porta de atendimento e não recebe fibra (só em CTO). "
-        + "Padrão: true em CTO, false nas demais. Não muda depois de criado (ignorado no PUT)") Boolean connectorized
+        + "Padrão: true em CTO, false nas demais. No PUT, ausente mantém o tipo; trocar exige saídas sem fibra e sem cliente") Boolean connectorized
 ) {
 }

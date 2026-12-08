@@ -157,6 +157,10 @@ OLT ── porta PON ──(ponta A)── fibra ──(ponta B)──┐
   recebe fibra. Envie `"connectorized": false` para fundir fibras nas saídas. O campo vem sempre na
   resposta (`createServicePorts`, o nome antigo, só vale sem ele). No `PUT /boxes/{boxId}/splitters/{id}`,
   `connectorized` troca o tipo quando nenhuma saída tem fibra nem cliente; ausente, o tipo fica.
+- **Splitter ligado em splitter** (derivação): `PUT /splitters/{splitterId}/ports/{outputPortId}/feed` com
+  `{"inputPortId": ..., "attenuationDb": 0.5}` liga a saída de um splitter "para fusões" à entrada de outro
+  da mesma caixa, sem fibra entre eles; `DELETE` no mesmo caminho desfaz. As duas portas mostram a outra
+  em `linkedPortId` (e a perda em `linkAttenuationDb`). Regras completas em SPECS RN-47.
 - **Porta de atendimento** (só em CTO): onde o drop do cliente é conectado. É alimentada por
   **uma** saída de splitter da mesma caixa **ou** por uma ponta de fibra.
 - **Cliente**: ligado a uma porta de atendimento livre e com fonte óptica. Tem situação
@@ -506,6 +510,11 @@ Principais `409`:
 | `Fiber is cut; undo the cuts first` | Editar número/cor ou excluir fibra cortada. |
 | `Splitter port already feeds a service port` | Saída de splitter já alimenta uma porta de atendimento. |
 | `Connectorized splitter outputs do not take fibers` | Saída de splitter conectorizado não recebe fibra. |
+| `Only an output can feed another splitter` / `Only an input can be fed` | Ligação entre splitters com as portas trocadas (RN-47). |
+| `A splitter cannot feed itself` / `Splitters must be in the same box` | Ligação no mesmo splitter ou entre caixas diferentes. |
+| `Splitter port is not free` | Porta com fibra, porta de atendimento ou outra ligação entre splitters. |
+| `This link would make a loop` | O splitter de baixo já alimenta o de cima. |
+| `Splitter port is linked to another splitter` | Ligar fibra numa porta ligada a outro splitter. |
 | `Splitter outputs are in use` | Troca de tipo do splitter (`PUT` com outro `connectorized`) com fibra ou cliente numa saída. |
 | `Service port has no optical source` / `Service port is not available` | Cliente em porta sem fonte, ocupada ou reservada. |
 | `A cancelled customer cannot use a service port` | Cliente cancelado não pode ser ligado a uma porta. |

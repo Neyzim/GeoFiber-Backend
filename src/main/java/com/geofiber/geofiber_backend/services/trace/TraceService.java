@@ -124,14 +124,9 @@ public class TraceService {
     private TraceItem startSplitter(TraceNetwork net, TraceWalk walk, UUID id, boolean upstream) {
         SplitterEntity splitter = net.splitter(id);
         if (upstream) {
-            SplitterPortEntity input = net.inputOf(splitter);
-            FiberTerminationEntity termination = input == null ? null : net.terminationOf(input);
-            if (termination != null) {
-                walk.visit(termination);
-                walk.cross(termination);
-            }
+            walk.upFromInputIfAny(splitter);
         } else {
-            if (!net.hasInputFiber(splitter)) {
+            if (!net.hasSignalSource(splitter)) {
                 walk.noSignal(net.splitterItem(splitter));
             }
             walk.summarizeOutputs(splitter);
@@ -150,13 +145,9 @@ public class TraceService {
         SplitterEntity splitter = port.getSplitter();
         if (port.getDirection() == PortDirectionEnum.INPUT) {
             if (upstream) {
-                FiberTerminationEntity termination = net.terminationOf(port);
-                if (termination != null) {
-                    walk.visit(termination);
-                    walk.cross(termination);
-                }
+                walk.upFromInputIfAny(splitter);
             } else {
-                if (!net.hasInputFiber(splitter)) {
+                if (!net.hasSignalSource(splitter)) {
                     walk.noSignal(net.portItem(port));
                 }
                 walk.summarizeOutputs(splitter);

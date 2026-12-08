@@ -44,7 +44,8 @@ enum AuditKinds {
         BOX, Map.of("box_type", "type"),
         CABLE, Map.of("cable_role", "role"),
         CONNECTION, Map.of("connection_type", "type"),
-        SPLITTER_PORT, Map.of("port_direction", "direction"),
+        SPLITTER_PORT, Map.of("port_direction", "direction",
+            "fed_by_port_id", "linkedPortId", "feed_attenuation_db", "linkAttenuationDb"),
         FIBER_END, Map.of("end_code", "end"));
 
     final AuditKindEnum kind;

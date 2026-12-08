@@ -210,17 +210,22 @@ final class TraceWalk {
     void outputDown(SplitterPortEntity output) {
         ServicePortEntity servicePort = net.servicePortOf(output);
         if (servicePort != null) {
-            if (!net.hasInputFiber(output.getSplitter())) {
+            if (!net.hasSignalSource(output.getSplitter())) {
                 noSignal(net.portItem(output));
             }
             serviceArrival(servicePort);
+            return;
+        }
+        SplitterPortEntity fed = net.fedInputOf(output);
+        if (fed != null) {
+            feedDown(output, fed);
             return;
         }
         FiberTerminationEntity termination = net.terminationOf(output);
         if (termination == null) {
             return;
         }
-        if (!net.hasInputFiber(output.getSplitter())) {
+        if (!net.hasSignalSource(output.getSplitter())) {
             noSignal(net.portItem(output));
         }
         if (!visited.add(termination.getId())) {
@@ -228,6 +233,45 @@ final class TraceWalk {
             return;
         }
         cross(termination);
+    }
+
+    /** Saída ligada à entrada de outro splitter (RN-47): passa a ele e abre as saídas dele. */
+    private void feedDown(SplitterPortEntity output, SplitterPortEntity fed) {
+        if (!net.hasSignalSource(output.getSplitter())) {
+            noSignal(net.portItem(output));
+        }
+        if (!visited.add(fed.getId())) {
+            addBreak(new TraceBreak(TraceBreakReasonEnum.LOOP, net.portItem(fed)));
+            return;
+        }
+        SplitterEntity next = fed.getSplitter();
+        if (addStep(net.splitterStep(next))) {
+            boxIds.add(next.getBox().getId());
+            order.add(next.getBox().getId());
+            summarizeOutputs(next);
+        }
+    }
+
+    /**
+     * Começo subindo pela entrada do splitter: pela saída do splitter que a alimenta (RN-47), ou pela
+     * fibra ligada a ela. Sem nenhum dos dois, não há o que andar.
+     */
+    void upFromInputIfAny(SplitterEntity splitter) {
+        SplitterPortEntity input = net.inputOf(splitter);
+        if (input == null) {
+            return;
+        }
+        SplitterPortEntity feeder = net.feederOf(input);
+        if (feeder != null) {
+            visited.add(input.getId());
+            upFromOutput(feeder.getSplitter());
+            return;
+        }
+        FiberTerminationEntity termination = net.terminationOf(input);
+        if (termination != null) {
+            visit(termination);
+            cross(termination);
+        }
     }
 
     // ---------- andar ----------
@@ -294,9 +338,18 @@ final class TraceWalk {
         }
     }
 
-    /** Subindo pela entrada do splitter: segue pela fibra ligada a ela. */
+    /** Subindo pela entrada do splitter: pela saída do splitter que a alimenta, ou pela fibra ligada a ela. */
     void upThroughInput(SplitterEntity splitter) {
         SplitterPortEntity input = net.inputOf(splitter);
+        SplitterPortEntity feeder = input == null ? null : net.feederOf(input);
+        if (feeder != null) {
+            if (!visited.add(input.getId())) {
+                addBreak(new TraceBreak(TraceBreakReasonEnum.LOOP, net.portItem(input)));
+                return;
+            }
+            upFromOutput(feeder.getSplitter());
+            return;
+        }
         FiberTerminationEntity termination = input == null ? null : net.terminationOf(input);
         if (termination == null) {
             noSignal(net.splitterItem(splitter));

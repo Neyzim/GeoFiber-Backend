@@ -46,5 +46,19 @@ dependencies {
 }
 
 tasks.named('test') {
-	useJUnitPlatform()
+	useJUnitPlatform {
+		// Medição numa rede grande: demora minutos para montar; roda com `gradlew scaleTest`.
+		excludeTags 'escala'
+	}
+}
+
+tasks.register('scaleTest', Test) {
+	description = 'Mede o rastreio e o impacto numa rede do tamanho de um provedor real.'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'escala'
+	}
+	outputs.upToDateWhen { false }
 }

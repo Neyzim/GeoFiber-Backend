@@ -19,6 +19,10 @@ Pré-requisitos: JDK 17 e Docker.
 Testes: `./gradlew test`. Os testes de integração sobem um PostGIS próprio via Testcontainers (o Docker
 precisa estar rodando); o seu banco local não é tocado.
 
+Medição do rastreio e do impacto numa rede do tamanho de um provedor real (2.048 clientes):
+`./gradlew scaleTest` (cerca de 3 minutos; fica fora do `test`). Os tempos saem nas linhas `ESCALA`
+do relatório em `build/test-results/scaleTest`.
+
 ## Configuração
 
 Variáveis de ambiente ou `.env`:

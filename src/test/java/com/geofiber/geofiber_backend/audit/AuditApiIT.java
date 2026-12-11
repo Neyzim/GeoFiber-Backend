@@ -325,6 +325,23 @@ class AuditApiIT extends IntegrationTest {
     }
 
     @Test
+    void splitterFeedShowsUpInHistory() throws Exception {
+        UUID box = fx.box("CEO", null, null);
+        String upper = fx.postJson(API + "/boxes/" + box + "/splitters", "{\"ratio\":\"RATIO_1_2\",\"balanced\":true}", 201);
+        String lower = fx.postJson(API + "/boxes/" + box + "/splitters", "{\"ratio\":\"RATIO_1_8\",\"balanced\":true}", 201);
+        String output = JsonPath.<List<String>>read(upper, "$.ports[?(@.portNumber==2)].id").get(0);
+        String input = JsonPath.<List<String>>read(lower, "$.ports[?(@.portNumber==1)].id").get(0);
+        fx.putJson(API + "/splitters/" + JsonPath.read(upper, "$.id") + "/ports/" + output + "/feed",
+            "{\"inputPortId\":\"" + input + "\",\"attenuationDb\":0.3}", 200);
+
+        List<Map<String, Object>> ports = itemsOfKind(detail(JsonPath.read(list(""), "$.items[0].id")), "SPLITTER_PORT");
+        assertThat(ports).anySatisfy(item -> assertThat(asMap(item.get("after")))
+            .containsEntry("linkedPortId", output)
+            .containsEntry("linkAttenuationDb", 0.3)
+            .doesNotContainKey("fedByPortId"));
+    }
+
+    @Test
     void rowCreatedAndDeletedInTheSameActionHasLabelAndParent() throws Exception {
         UUID cable = UUID.randomUUID();
         UUID tube = UUID.randomUUID();

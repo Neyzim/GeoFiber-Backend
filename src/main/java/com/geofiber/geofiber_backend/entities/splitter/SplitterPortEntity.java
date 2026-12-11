@@ -14,6 +14,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
@@ -25,7 +26,8 @@ import java.util.UUID;
 /**
  * Porta de um splitter. A fibra ligada à porta é registrada em
  * {@code FiberTerminationEntity.splitterPort}; uma saída pode, em vez disso, alimentar uma
- * porta de atendimento ({@code ServicePortEntity.splitterPort}).
+ * porta de atendimento ({@code ServicePortEntity.splitterPort}) ou a entrada de outro splitter da caixa
+ * ({@code fedBy}, guardado na entrada; RN-47).
  */
 @Entity
 @Table(name = "splitter_port", uniqueConstraints = {
@@ -56,4 +58,13 @@ public class SplitterPortEntity extends TenantOwnedEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "port_direction", nullable = false, length = 8)
     private PortDirectionEnum direction;
+
+    /** Na entrada: a saída de outro splitter da mesma caixa que a alimenta (RN-47). */
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "fed_by_port_id")
+    private SplitterPortEntity fedBy;
+
+    /** Perda da ligação com {@code fedBy}, em dB (opcional). */
+    @Column(name = "feed_attenuation_db")
+    private Double feedAttenuationDb;
 }

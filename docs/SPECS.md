@@ -174,6 +174,22 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
   `409 "Splitter port already feeds a service port"`. Saída de splitter conectorizado também não, mesmo
   sem porta de atendimento (ex.: a porta foi excluída): `409 "Connectorized splitter outputs do not take
   fibers"`. A entrada recebe fibra normalmente.
+- **RN-47 Splitter ligado em splitter (derivação).** `PUT /splitters/{splitterId}/ports/{outputPortId}/feed`
+  com `{inputPortId, attenuationDb?}` liga a saída à entrada de outro splitter da mesma caixa, sem fibra
+  entre os dois; responde `200` com a porta de saída. `DELETE` no mesmo caminho desfaz (`204`; sem ligação:
+  `404`). A ligação fica guardada na entrada (`fed_by_port_id`, `feed_attenuation_db`) e aparece nas duas
+  portas como `linkedPortId` e `linkAttenuationDb`. As duas portas ficam `OCCUPIED`; ao desfazer, `FREE`
+  (`FAULTY` continua).
+  - Recusas (`409`): porta de cima que não é saída → `"Only an output can feed another splitter"`; saída de
+    splitter conectorizado → `"Connectorized splitter outputs do not take fibers"`; porta de baixo que não é
+    entrada → `"Only an input can be fed"`; mesmo splitter → `"A splitter cannot feed itself"`; caixas
+    diferentes → `"Splitters must be in the same box"`; saída com fibra, porta de atendimento ou já ligada,
+    ou entrada com fibra ou já alimentada → `"Splitter port is not free"`; ciclo (o splitter de baixo já
+    alimenta, direta ou indiretamente, o de cima) → `"This link would make a loop"`.
+  - Ligar fibra numa porta com ligação entre splitters: `409 "Splitter port is linked to another
+    splitter"`. Trocar o tipo para conectorizado conta a saída ligada como "em uso" (RN-24).
+  - Excluir um splitter desfaz as ligações dele; a porta do outro lado volta a `FREE`. A ligação não
+    bloqueia a exclusão.
 
 ### 3.7 Portas de atendimento (só em CTO)
 - **RN-26** Existem apenas em CTO: `400 "Only CTO boxes have service ports"`. Uma CTO com portas
@@ -223,7 +239,7 @@ fibras livres e as pontas delas (tudo na mesma transação).
 | Fibra | número além da capacidade (RN-13) | `"Fiber is connected"` |
 | Caixa | `powerCapacity` abaixo da maior porta de atendimento; `"Box has trays numbered above the new tray capacity"` | `"Box still has splitters, trays, service ports, connections or attached cables"` |
 | Bandeja | `"Tray capacity is below its highest used position"` | `"Tray still has splices"` |
-| Splitter | RN-23 | `"Splitter still has connections"` (porta com fibra ou porta de atendimento com cliente) |
+| Splitter | RN-23 | `"Splitter still has connections"` (porta com fibra ou porta de atendimento com cliente; ligação com outro splitter não bloqueia, RN-47) |
 | OLT | — | `"OLT still has ports or attached cables"` |
 | Porta PON | — | `"OLT port is connected"` |
 | Porta de atendimento | RN-29 | RN-30 |
@@ -473,6 +489,11 @@ fibras livres e as pontas delas (tudo na mesma transação).
   ponta livre de um pedaço fica na caixa do corte (a ponta A em `startBox`, a B em `endBox`), então o
   pedaço do traçado e o comprimento vão só até o corte. Sem consulta a mais (as caixas já vêm na carga
   da RT-22).
+- **RT-24 Rastreio pela ligação entre splitters (RN-47):** descendo, a saída ligada passa ao splitter de
+  baixo (passo `SPLITTER`) e abre as saídas dele; subindo, a entrada alimentada sobe pela saída do
+  splitter de cima. Começar no splitter de baixo (ou na entrada dele) e subir passa pelo de cima. "Sem
+  sinal" (`NO_SIGNAL`) considera a ligação uma origem de sinal, como a fibra na entrada. Um ciclo vindo de
+  dado torto termina com quebra `LOOP`. Impacto e relatórios usam o mesmo percurso. Sem consulta a mais.
 
 ---
 
@@ -492,6 +513,7 @@ fibras livres e as pontas delas (tudo na mesma transação).
 - Rastreio, impacto e ocupação leem a rede inteira do provedor a cada pedido (RT-22): o tempo cresce com
   o total de linhas, inclusive fibras sem uso; cabos grandes (ex.: 144 fibras) pesam mesmo vazios.
 - O corte da fibra (RN-46) ainda não tem perda própria; o cálculo de sinal fica para o orçamento óptico.
+  A perda da ligação entre splitters (RN-47) é só guardada; o cálculo também fica para lá.
 - Numeração "maior + 1" e o trigger de fonte única não são protegidos contra requisições
   simultâneas (conflitos de numeração viram 409 pelas constraints).
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.

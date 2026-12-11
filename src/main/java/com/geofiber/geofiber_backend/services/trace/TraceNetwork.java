@@ -52,6 +52,8 @@ final class TraceNetwork {
     private final Map<UUID, List<SplitterEntity>> splittersByBox = new HashMap<>();
     private final Map<UUID, SplitterPortEntity> splitterPorts = new HashMap<>();
     private final Map<UUID, List<SplitterPortEntity>> portsBySplitter = new HashMap<>();
+    /** Saída de splitter → entrada de outro splitter que ela alimenta (RN-47). */
+    private final Map<UUID, SplitterPortEntity> inputFedByOutput = new HashMap<>();
     private final Map<UUID, ServicePortEntity> servicePortBySplitterPort = new HashMap<>();
     private final Map<UUID, CustomerEntity> customerByServicePort = new HashMap<>();
     private final Map<UUID, List<CableAttachmentEntity>> attachmentsByCable = new HashMap<>();
@@ -89,6 +91,9 @@ final class TraceNetwork {
         splitterPorts.stream().sorted(Comparator.comparing(SplitterPortEntity::getPortNumber)).forEach(port -> {
             this.splitterPorts.put(port.getId(), port);
             portsBySplitter.computeIfAbsent(port.getSplitter().getId(), id -> new ArrayList<>()).add(port);
+            if (port.getFedBy() != null) {
+                inputFedByOutput.put(port.getFedBy().getId(), port);
+            }
         });
         for (ServicePortEntity port : servicePorts) {
             if (port.getSplitterPort() != null) {
@@ -179,10 +184,23 @@ final class TraceNetwork {
             .toList();
     }
 
-    /** A entrada do splitter tem fibra ligada: sem isso o splitter não recebe sinal. */
-    boolean hasInputFiber(SplitterEntity splitter) {
+    /**
+     * A entrada do splitter tem de onde receber sinal: uma fibra ligada ou a saída de outro splitter
+     * (RN-47). Sem isso o splitter não recebe sinal.
+     */
+    boolean hasSignalSource(SplitterEntity splitter) {
         SplitterPortEntity input = inputOf(splitter);
-        return input != null && terminationOf(input) != null;
+        return input != null && (terminationOf(input) != null || feederOf(input) != null);
+    }
+
+    /** Entrada de outro splitter alimentada por esta saída, ou nulo. */
+    SplitterPortEntity fedInputOf(SplitterPortEntity output) {
+        return inputFedByOutput.get(output.getId());
+    }
+
+    /** Saída de outro splitter que alimenta esta entrada, ou nulo. */
+    SplitterPortEntity feederOf(SplitterPortEntity input) {
+        return input.getFedBy() == null ? null : splitterPorts.get(input.getFedBy().getId());
     }
 
     List<SplitterEntity> splittersOf(BoxAssetEntity box) {

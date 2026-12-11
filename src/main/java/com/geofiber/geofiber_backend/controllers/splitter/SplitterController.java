@@ -2,6 +2,7 @@ package com.geofiber.geofiber_backend.controllers.splitter;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.geofiber.geofiber_backend.dto.splitter.SplitterFeedRequest;
 import com.geofiber.geofiber_backend.dto.splitter.SplitterPortResponse;
 import com.geofiber.geofiber_backend.dto.splitter.SplitterPortUpdateRequest;
 import com.geofiber.geofiber_backend.dto.splitter.SplitterRequest;
@@ -44,6 +45,21 @@ public class SplitterController {
         @Valid @RequestBody SplitterPortUpdateRequest request
     ) {
         return splitterService.updatePort(splitterId, portId, request);
+    }
+
+    @PutMapping("/splitters/{splitterId}/ports/{portId}/feed")
+    @Operation(summary = "Liga esta saída à entrada de outro splitter da mesma caixa (splitter em splitter)")
+    public SplitterPortResponse feed(
+        @PathVariable UUID splitterId, @PathVariable UUID portId, @Valid @RequestBody SplitterFeedRequest request
+    ) {
+        return splitterService.feed(splitterId, portId, request);
+    }
+
+    @DeleteMapping("/splitters/{splitterId}/ports/{portId}/feed")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Desfaz a ligação desta saída com a entrada de outro splitter")
+    public void unfeed(@PathVariable UUID splitterId, @PathVariable UUID portId) {
+        splitterService.unfeed(splitterId, portId);
     }
 
     @PutMapping("/boxes/{boxId}/splitters/{splitterId}")

@@ -84,7 +84,7 @@ No Windows, use `gradlew.bat`. Testes: `sh ./gradlew test` (com o Docker aberto;
 
 | Variável | Para quê |
 |---|---|
-| `postgres_db`, `postgres_username`, `postgres_password`, `postgres_data`, `postgres_ports` | Banco do `docker compose`. O usuário e a senha também servem à API. Exemplos: `postgres_ports=5432:5432` e `postgres_data=/var/lib/postgresql/18/docker`. |
+| `postgres_db`, `postgres_username`, `postgres_password`, `postgres_data`, `postgres_ports` | Banco do `docker compose`. O usuário e a senha também servem à API. Exemplos: `postgres_ports=127.0.0.1:5432:5432` (só a sua máquina acessa o banco) e `postgres_data=/var/lib/postgresql/data/pgdata`. |
 | `database.link` | Endereço do banco para a API. Padrão: `jdbc:postgresql://localhost:5432/geofiber`. |
 | `GEOFIBER_JWT_SECRET` | Chave do token, com pelo menos 32 bytes. **Obrigatória.** |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Primeiro administrador, criado na primeira subida, quando não há usuário. |

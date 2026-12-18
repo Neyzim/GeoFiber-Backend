@@ -150,16 +150,13 @@ server {
 O certificado pode vir do Let's Encrypt (`certbot --nginx`). Sem https, o navegador recusa o cookie
 `Secure` e ninguém consegue continuar conectado.
 
-## 6. O que já foi feito no código (revisão de 2026-11-22)
+## 6. Proteções que já vêm ligadas
 
-- Swagger e OpenAPI desligados por padrão (`springdoc.*` em `application.properties`, chave
-  `API_DOCS_ENABLED`). Teste: `docs/OpenApiDisabledIT`.
-- Limite de login: `security/LoginAttemptLimiter` + `controllers/auth/TooManyLoginAttemptsException`;
-  5 senhas erradas em 15 min → `429` com `Retry-After` por 15 min. Testes: `LoginAttemptLimiterTest`
-  e `AuthIT.fiveWrongPasswordsBlockTheLoginForFifteenMinutes`.
-- Já estava certo: erros 500 sem detalhe interno, cookie `HttpOnly`/`Secure`/`SameSite=Strict`,
-  refresh guardado só como SHA-256, mensagem única para e-mail inexistente e senha errada, `.env`
-  fora do Git, usuários só para `ADMIN`.
+Não precisam de configuração além da seção 2:
+
+- Swagger e OpenAPI desligados (só ligam com `API_DOCS_ENABLED=true`).
+- Limite de login: 5 senhas erradas em 15 min bloqueiam novas tentativas por 15 min (`429`).
+- Cookie da sessão `HttpOnly`, `Secure` e `SameSite=Strict`; erros `500` sem detalhe interno.
 
 ## 7. Conferência antes de abrir para os técnicos
 

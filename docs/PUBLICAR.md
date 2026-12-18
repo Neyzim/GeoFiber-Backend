@@ -2,7 +2,7 @@
 
 Este documento diz o que configurar no servidor para colocar o backend no ar junto do frontend, sem
 expor dados nem detalhes internos. As regras da API estão em `docs/API.md`; os requisitos técnicos em
-`docs/SPECS.md` (RT-06 e RT-14). O lado do front está no `README.md` do frontend, seção "Publicar".
+`docs/SPECS.md` (RT-06 e RT-14). O lado do front está em `docs/CONFIGURACAO.md` do frontend, seção "Publicar".
 
 Há dois jeitos: **servidor próprio** (seções 1–7, para uso real) e **de graça** (seção 8, Supabase +
 Render + Netlify, para testar e mostrar).

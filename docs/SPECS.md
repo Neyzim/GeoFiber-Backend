@@ -317,6 +317,26 @@ fibras livres e as pontas delas (tudo na mesma transação).
   (`400 "A senha atual não confere."`) e a nova (mínimo de 8 caracteres). A troca encerra todas as
   sessões da pessoa e devolve um par novo para a sessão que pediu, no mesmo provedor.
 
+### 3.14 Módulo da porta PON
+- **RN-49** Cada provedor tem um **catálogo de módulos (SFP)** da porta PON (`/pon-modules`): nome, tecnologia
+  (`GPON`, `XGS_PON`), classe (`B_PLUS`, `C_PLUS`, `C_PLUS_PLUS` do GPON; `N1`, `N2`, `E1` do XGS-PON),
+  potência de saída (`txPowerDbm`, de −10 a 15) e sensibilidade da ONU da mesma classe
+  (`onuSensitivityDbm`, de −40 a −10).
+  - **Catálogo inicial:** na primeira leitura (`GET /pon-modules`) o provedor ganha as classes genéricas, uma
+    vez só (`tenant.pon_modules_seeded`): GPON B+ (+1,5 / −27), C+ (+3 / −30), C++ (+6 / −30); XGS-PON N1
+    (+2 / −28), N2 (+4 / −28), E1 (+6 / −28). A potência é a **mínima** da classe (conservador: o sinal
+    calculado não fica melhor que o real). Excluídas, não voltam.
+  - **Escrita só do `ADMIN`** (`POST`, `PUT`, `DELETE`); todos leem. A lista traz `portCount` (portas que usam
+    o módulo).
+  - Recusas: nome repetido no provedor (sem diferenciar maiúsculas) → `409 "A PON module with this name already
+    exists"`; classe de outra tecnologia → `400 "The class does not belong to the technology"`; excluir módulo
+    usado por alguma porta → `409 "PON module is in use"`; módulo de outro provedor → `404 "PON module not found"`.
+  - **Módulo de cada porta:** `PUT /olts/{oltId}/ports/{portId}/module` com `{"ponModuleId": ...}` (nulo tira) e,
+    em lote, `PUT /olts/{oltId}/ports/module` com `{"ponModuleId": ..., "slotNumber": 1}` (sem `slotNumber`, todas
+    as portas da OLT; devolve as portas alteradas). A fibra e a situação da porta não mudam, e o `PUT` da porta
+    (`OltPortRequest`) não mexe no módulo. A porta responde `ponModuleId` e `ponModuleName`.
+  - O catálogo fica fora do histórico de alterações; a troca do módulo de uma porta aparece nele (`ponModuleId`).
+
 ---
 
 ## 4. Requisitos técnicos
@@ -531,7 +551,10 @@ fibras livres e as pontas delas (tudo na mesma transação).
 - Rastreio, impacto e ocupação leem a rede inteira do provedor a cada pedido (RT-22): o tempo cresce com
   o total de linhas, inclusive fibras sem uso; cabos grandes (ex.: 144 fibras) pesam mesmo vazios.
 - O corte da fibra (RN-46) ainda não tem perda própria; o cálculo de sinal fica para o orçamento óptico.
-  A perda da ligação entre splitters (RN-47) é só guardada; o cálculo também fica para lá.
+  A perda da ligação entre splitters (RN-47) é só guardada; o cálculo também fica para lá. A perda padrão
+  das saídas (RN-48) usa valores de referência fixos; a configuração por provedor vem com o sinal esperado.
+- O módulo da porta PON (RN-49) ainda não entra em nenhum cálculo: é o começo (potência) e o limite
+  (sensibilidade) do sinal esperado, etapa seguinte do orçamento óptico.
 - Numeração "maior + 1" e o trigger de fonte única não são protegidos contra requisições
   simultâneas (conflitos de numeração viram 409 pelas constraints).
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.

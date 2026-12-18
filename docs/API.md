@@ -140,6 +140,10 @@ OLT ── porta PON ──(ponta A)── fibra ──(ponta B)──┐
 
 - **Cabo**: traçado no mapa (`LineString`), capacidade de fibras e comprimento em metros
   calculado pelo PostGIS. Tem **tubos**, e cada tubo tem **fibras** numeradas no tubo e no cabo.
+- **Módulo da porta PON (SFP)**: cada provedor tem um catálogo (`GET /pon-modules`, que na primeira leitura já
+  traz GPON B+/C+/C++ e XGS-PON N1/N2/E1; só `ADMIN` cadastra, altera e exclui). A porta escolhe um com
+  `PUT /olts/{oltId}/ports/{portId}/module` `{"ponModuleId": ...}` ou, em lote, `PUT /olts/{oltId}/ports/module`
+  `{"ponModuleId": ..., "slotNumber": 1}`. A porta responde `ponModuleId` e `ponModuleName`. Regras em SPECS RN-49.
 - **Elementos do cabo** (`/cables/{id}/attachments`): lista ordenada das caixas e OLTs por onde
   o cabo passa (`START`, `PASS_THROUGH`..., `END`). Uma fibra só pode ser ligada num elemento
   dessa lista. A continuidade é sempre declarada e **nunca deduzida pela proximidade no mapa**.
@@ -529,3 +533,4 @@ Principais `409`:
 | `Position N exceeds tray capacity of M` | Posição fornecida fica fora do range 1..M. |
 | `... still has ...` | Exclusão bloqueada por dependências (tubos, fibras, fusões, portas, cabos anexados). |
 | `A ... with this number already exists ...` | Número duplicado de tubo, fibra, porta ou bandeja. |
+| `A PON module with this name already exists` / `The class does not belong to the technology` / `PON module is in use` | Catálogo de módulos da porta PON (RN-49). |

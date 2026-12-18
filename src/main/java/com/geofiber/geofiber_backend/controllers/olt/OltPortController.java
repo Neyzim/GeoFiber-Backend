@@ -1,5 +1,6 @@
 package com.geofiber.geofiber_backend.controllers.olt;
 
+import com.geofiber.geofiber_backend.dto.olt.OltPortModuleRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.geofiber.geofiber_backend.dto.olt.OltPortRequest;
@@ -41,6 +42,22 @@ public class OltPortController {
         @PathVariable UUID oltId, @PathVariable UUID portId, @Valid @RequestBody OltPortRequest request
     ) {
         return oltPortService.update(oltId, portId, request);
+    }
+
+    @PutMapping("/{portId}/module")
+    @Operation(summary = "Põe ou tira o módulo (SFP) da porta",
+        description = "Módulo do catálogo do provedor (GET /pon-modules); nulo tira. A fibra e a situação não mudam (RN-49).")
+    public OltPortResponse setModule(
+        @PathVariable UUID oltId, @PathVariable UUID portId, @Valid @RequestBody OltPortModuleRequest request
+    ) {
+        return oltPortService.setModule(oltId, portId, request);
+    }
+
+    @PutMapping("/module")
+    @Operation(summary = "Põe o mesmo módulo em todas as portas da OLT ou de uma placa",
+        description = "Com slotNumber, só as portas daquela placa. Devolve as portas alteradas (RN-49).")
+    public List<OltPortResponse> setModuleInBulk(@PathVariable UUID oltId, @Valid @RequestBody OltPortModuleRequest request) {
+        return oltPortService.setModuleInBulk(oltId, request);
     }
 
     @DeleteMapping("/{portId}")

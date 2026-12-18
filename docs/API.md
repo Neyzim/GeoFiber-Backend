@@ -161,6 +161,11 @@ OLT ── porta PON ──(ponta A)── fibra ──(ponta B)──┐
   `{"inputPortId": ..., "attenuationDb": 0.5}` liga a saída de um splitter "para fusões" à entrada de outro
   da mesma caixa, sem fibra entre eles; `DELETE` no mesmo caminho desfaz. As duas portas mostram a outra
   em `linkedPortId` (e a perda em `linkAttenuationDb`). Regras completas em SPECS RN-47.
+- **Splitter desbalanceado**: com `"balanced": false`, envie `"outputShares": [10, 90]` (uma porcentagem por
+  saída, somando 100). Cada saída responde `sharePercent` e `defaultAttenuationDb` (perda padrão: tabela no
+  balanceado, `10·log10(100/%) + 0,5` no desbalanceado); `attenuationDb`, quando gravado, vence. Splitters
+  desbalanceados antigos vêm sem porcentagens: informe-as com `PUT /boxes/{boxId}/splitters/{id}`. Regras em
+  SPECS RN-48.
 - **Porta de atendimento** (só em CTO): onde o drop do cliente é conectado. É alimentada por
   **uma** saída de splitter da mesma caixa **ou** por uma ponta de fibra.
 - **Cliente**: ligado a uma porta de atendimento livre e com fonte óptica. Tem situação
@@ -515,6 +520,7 @@ Principais `409`:
 | `Splitter port is not free` | Porta com fibra, porta de atendimento ou outra ligação entre splitters. |
 | `This link would make a loop` | O splitter de baixo já alimenta o de cima. |
 | `Splitter port is linked to another splitter` | Ligar fibra numa porta ligada a outro splitter. |
+| `Unbalanced splitters need the share of each output` / `Output shares must have N values` / `Output shares must add up to 100` / `Each output share must be between 0 and 100` / `Balanced splitters take no output shares` | Porcentagens das saídas do splitter (RN-48). |
 | `Splitter outputs are in use` | Troca de tipo do splitter (`PUT` com outro `connectorized`) com fibra ou cliente numa saída. |
 | `Service port has no optical source` / `Service port is not available` | Cliente em porta sem fonte, ocupada ou reservada. |
 | `A cancelled customer cannot use a service port` | Cliente cancelado não pode ser ligado a uma porta. |

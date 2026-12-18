@@ -135,7 +135,7 @@ class CrudIT extends IntegrationTest {
         String splitter = fx.postJson(API + "/boxes/" + box + "/splitters", "{\"ratio\":\"RATIO_1_4\",\"balanced\":true}", 201);
         String url = API + "/boxes/" + box + "/splitters/" + JsonPath.read(splitter, "$.id");
 
-        assertEquals(false, JsonPath.read(fx.putJson(url, "{\"ratio\":\"RATIO_1_4\",\"balanced\":false}", 200), "$.balanced"));
+        assertEquals(false, JsonPath.read(fx.putJson(url, "{\"ratio\":\"RATIO_1_4\",\"balanced\":false,\"outputShares\":[10,20,30,40]}", 200), "$.balanced"));
         assertEquals("Splitter ratio cannot be changed",
             detail(fx.putJson(url, "{\"ratio\":\"RATIO_1_8\",\"balanced\":false}", 400)));
     }

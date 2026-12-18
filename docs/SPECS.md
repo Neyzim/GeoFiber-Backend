@@ -159,7 +159,8 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
 
 ### 3.6 Splitters
 - **RN-22** A porta 1 é a entrada; as portas 2..N+1 são as saídas (N = razão).
-- **RN-23** A razão é imutável: `400 "Splitter ratio cannot be changed"`. Só `balanced` é editável.
+- **RN-23** A razão é imutável: `400 "Splitter ratio cannot be changed"`. Só `balanced` (com as porcentagens,
+  RN-48) e `connectorized` (RN-24) são editáveis.
 - **RN-24** Splitter **conectorizado** (`connectorized`, só em CTO; padrão `true` em CTO e `false` nas
   demais) gera uma porta de atendimento por saída, numeradas após a maior existente. Se não couberem em
   `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`. Fora de CTO:
@@ -190,6 +191,23 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
     splitter"`. Trocar o tipo para conectorizado conta a saída ligada como "em uso" (RN-24).
   - Excluir um splitter desfaz as ligações dele; a porta do outro lado volta a `FREE`. A ligação não
     bloqueia a exclusão.
+- **RN-48 Porcentagem das saídas e perda padrão.** O splitter **desbalanceado** guarda a porcentagem do
+  sinal que sai por cada saída (`sharePercent` na porta, coluna `share_percent`); o balanceado não guarda
+  (todas iguais).
+  - Pedido: `outputShares`, uma porcentagem por saída, na ordem 1..N. Ao criar desbalanceado é obrigatório,
+    e também no `PUT` que troca de balanceado para desbalanceado; no `PUT` de um desbalanceado, ausente
+    mantém as atuais e presente substitui. Voltar a balanceado apaga as porcentagens.
+  - Recusas (`400`): desbalanceado sem porcentagens quando obrigatórias →
+    `"Unbalanced splitters need the share of each output"`; quantidade diferente do número de saídas →
+    `"Output shares must have N values"`; valor fora de (0, 100) → `"Each output share must be between 0
+    and 100"`; soma fora de 100 ± 0,5 → `"Output shares must add up to 100"`; porcentagens num balanceado →
+    `"Balanced splitters take no output shares"`.
+  - A resposta de cada saída traz `sharePercent` e `defaultAttenuationDb`, a perda padrão em dB com duas
+    casas: no balanceado, pela tabela (1:2 3,7 · 1:4 7,3 · 1:8 10,5 · 1:16 13,7 · 1:32 17,1 · 1:64 20,5); no
+    desbalanceado, `10·log10(100 / porcentagem) + 0,5` (10% → 10,5; 90% → 0,96). A entrada traz os dois
+    nulos. A perda gravada na porta (`attenuationDb`, do fabricante) vence o padrão.
+  - Desbalanceados cadastrados antes desta regra ficam sem porcentagens (`sharePercent` e
+    `defaultAttenuationDb` nulos nas saídas) até alguém informá-las pelo `PUT`.
 
 ### 3.7 Portas de atendimento (só em CTO)
 - **RN-26** Existem apenas em CTO: `400 "Only CTO boxes have service ports"`. Uma CTO com portas

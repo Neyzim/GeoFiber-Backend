@@ -83,6 +83,7 @@ public class SplitterService {
      */
     public SplitterResponse create(UUID boxId, SplitterRequest request) {
         BoxAssetEntity box = boxRepository.findById(boxId).orElseThrow(notFound("Box"));
+        SplitterShares.validate(request.ratio(), request.balanced(), request.outputShares(), true);
         Boolean requested = request.connectorized() != null ? request.connectorized() : request.createServicePorts();
         boolean connectorized = requested == null ? box.getType() == BoxTypeEnum.CTO : requested;
         if (connectorized) {
@@ -99,7 +100,9 @@ public class SplitterService {
         List<SplitterPortEntity> ports = new ArrayList<>();
         ports.add(newPort(splitter, 1, PortDirectionEnum.INPUT));
         for (int output = 1; output <= request.ratio().getOutputCount(); output++) {
-            ports.add(newPort(splitter, output + 1, PortDirectionEnum.OUTPUT));
+            SplitterPortEntity port = newPort(splitter, output + 1, PortDirectionEnum.OUTPUT);
+            port.setSharePercent(request.balanced() ? null : request.outputShares().get(output - 1));
+            ports.add(port);
         }
         splitterPortRepository.saveAll(ports);
         if (connectorized) {
@@ -253,13 +256,28 @@ public class SplitterService {
         if (request.ratio() != splitter.getRatio()) {
             throw badRequest("Splitter ratio cannot be changed");
         }
+        SplitterShares.validate(request.ratio(), request.balanced(), request.outputShares(), splitter.isBalanced());
         List<SplitterPortEntity> ports = splitterPortRepository.findAllBySplitter_IdOrderByPortNumberAsc(splitterId);
         if (request.connectorized() != null && request.connectorized() != splitter.isConnectorized()) {
             switchType(splitter, ports, request.connectorized());
         }
         splitter.setBalanced(request.balanced());
+        applyShares(ports, request);
         splitterRepository.flush();
         return toResponse(splitter, ports);
+    }
+
+    /** Balanceado apaga as porcentagens; desbalanceado grava as pedidas ou mantém as atuais (RN-48). */
+    private void applyShares(List<SplitterPortEntity> ports, SplitterRequest request) {
+        boolean newShares = request.outputShares() != null && !request.outputShares().isEmpty();
+        if (!request.balanced() && !newShares) {
+            return;
+        }
+        List<SplitterPortEntity> outputs = ports.stream()
+            .filter(port -> port.getDirection() == PortDirectionEnum.OUTPUT).toList();
+        for (int index = 0; index < outputs.size(); index++) {
+            outputs.get(index).setSharePercent(request.balanced() ? null : request.outputShares().get(index));
+        }
     }
 
     private void switchType(SplitterEntity splitter, List<SplitterPortEntity> ports, boolean connectorized) {
@@ -355,6 +373,8 @@ public class SplitterService {
         SplitterPortEntity fedInput
     ) {
         SplitterPortEntity linkHolder = port.getFedBy() != null ? port : fedInput;
+        SplitterEntity splitter = port.getSplitter();
+        boolean output = port.getDirection() == PortDirectionEnum.OUTPUT;
         UUID linkedPortId = port.getFedBy() != null ? port.getFedBy().getId()
             : fedInput == null ? null : fedInput.getId();
         return new SplitterPortResponse(
@@ -364,7 +384,9 @@ public class SplitterService {
             termination == null ? null : termination.getFiberEnd(),
             servicePort == null ? null : servicePort.getId(),
             linkedPortId,
-            linkHolder == null ? null : linkHolder.getFeedAttenuationDb()
+            linkHolder == null ? null : linkHolder.getFeedAttenuationDb(),
+            output ? port.getSharePercent() : null,
+            output ? SplitterShares.defaultLossDb(splitter.getRatio(), splitter.isBalanced(), port.getSharePercent()) : null
         );
     }
 }

@@ -159,7 +159,8 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
 
 ### 3.6 Splitters
 - **RN-22** A porta 1 é a entrada; as portas 2..N+1 são as saídas (N = razão).
-- **RN-23** A razão é imutável: `400 "Splitter ratio cannot be changed"`. Só `balanced` é editável.
+- **RN-23** A razão é imutável: `400 "Splitter ratio cannot be changed"`. Só `balanced` (com as porcentagens,
+  RN-48) e `connectorized` (RN-24) são editáveis.
 - **RN-24** Splitter **conectorizado** (`connectorized`, só em CTO; padrão `true` em CTO e `false` nas
   demais) gera uma porta de atendimento por saída, numeradas após a maior existente. Se não couberem em
   `powerCapacity`, nada é criado: `400 "Box supports at most N service ports"`. Fora de CTO:
@@ -190,6 +191,23 @@ Todos os ativos de rede (OLT, cabo, caixa) compartilham nome, descrição, UUID 
     splitter"`. Trocar o tipo para conectorizado conta a saída ligada como "em uso" (RN-24).
   - Excluir um splitter desfaz as ligações dele; a porta do outro lado volta a `FREE`. A ligação não
     bloqueia a exclusão.
+- **RN-48 Porcentagem das saídas e perda padrão.** O splitter **desbalanceado** guarda a porcentagem do
+  sinal que sai por cada saída (`sharePercent` na porta, coluna `share_percent`); o balanceado não guarda
+  (todas iguais).
+  - Pedido: `outputShares`, uma porcentagem por saída, na ordem 1..N. Ao criar desbalanceado é obrigatório,
+    e também no `PUT` que troca de balanceado para desbalanceado; no `PUT` de um desbalanceado, ausente
+    mantém as atuais e presente substitui. Voltar a balanceado apaga as porcentagens.
+  - Recusas (`400`): desbalanceado sem porcentagens quando obrigatórias →
+    `"Unbalanced splitters need the share of each output"`; quantidade diferente do número de saídas →
+    `"Output shares must have N values"`; valor fora de (0, 100) → `"Each output share must be between 0
+    and 100"`; soma fora de 100 ± 0,5 → `"Output shares must add up to 100"`; porcentagens num balanceado →
+    `"Balanced splitters take no output shares"`.
+  - A resposta de cada saída traz `sharePercent` e `defaultAttenuationDb`, a perda padrão em dB com duas
+    casas: no balanceado, pela tabela (1:2 3,7 · 1:4 7,3 · 1:8 10,5 · 1:16 13,7 · 1:32 17,1 · 1:64 20,5); no
+    desbalanceado, `10·log10(100 / porcentagem) + 0,5` (10% → 10,5; 90% → 0,96). A entrada traz os dois
+    nulos. A perda gravada na porta (`attenuationDb`, do fabricante) vence o padrão.
+  - Desbalanceados cadastrados antes desta regra ficam sem porcentagens (`sharePercent` e
+    `defaultAttenuationDb` nulos nas saídas) até alguém informá-las pelo `PUT`.
 
 ### 3.7 Portas de atendimento (só em CTO)
 - **RN-26** Existem apenas em CTO: `400 "Only CTO boxes have service ports"`. Uma CTO com portas
@@ -298,6 +316,26 @@ fibras livres e as pontas delas (tudo na mesma transação).
 - **RN-45** Qualquer pessoa com sessão troca a própria senha (`PUT /auth/password`), informando a atual
   (`400 "A senha atual não confere."`) e a nova (mínimo de 8 caracteres). A troca encerra todas as
   sessões da pessoa e devolve um par novo para a sessão que pediu, no mesmo provedor.
+
+### 3.14 Módulo da porta PON
+- **RN-49** Cada provedor tem um **catálogo de módulos (SFP)** da porta PON (`/pon-modules`): nome, tecnologia
+  (`GPON`, `XGS_PON`), classe (`B_PLUS`, `C_PLUS`, `C_PLUS_PLUS` do GPON; `N1`, `N2`, `E1` do XGS-PON),
+  potência de saída (`txPowerDbm`, de −10 a 15) e sensibilidade da ONU da mesma classe
+  (`onuSensitivityDbm`, de −40 a −10).
+  - **Catálogo inicial:** na primeira leitura (`GET /pon-modules`) o provedor ganha as classes genéricas, uma
+    vez só (`tenant.pon_modules_seeded`): GPON B+ (+1,5 / −27), C+ (+3 / −30), C++ (+6 / −30); XGS-PON N1
+    (+2 / −28), N2 (+4 / −28), E1 (+6 / −28). A potência é a **mínima** da classe (conservador: o sinal
+    calculado não fica melhor que o real). Excluídas, não voltam.
+  - **Escrita só do `ADMIN`** (`POST`, `PUT`, `DELETE`); todos leem. A lista traz `portCount` (portas que usam
+    o módulo).
+  - Recusas: nome repetido no provedor (sem diferenciar maiúsculas) → `409 "A PON module with this name already
+    exists"`; classe de outra tecnologia → `400 "The class does not belong to the technology"`; excluir módulo
+    usado por alguma porta → `409 "PON module is in use"`; módulo de outro provedor → `404 "PON module not found"`.
+  - **Módulo de cada porta:** `PUT /olts/{oltId}/ports/{portId}/module` com `{"ponModuleId": ...}` (nulo tira) e,
+    em lote, `PUT /olts/{oltId}/ports/module` com `{"ponModuleId": ..., "slotNumber": 1}` (sem `slotNumber`, todas
+    as portas da OLT; devolve as portas alteradas). A fibra e a situação da porta não mudam, e o `PUT` da porta
+    (`OltPortRequest`) não mexe no módulo. A porta responde `ponModuleId` e `ponModuleName`.
+  - O catálogo fica fora do histórico de alterações; a troca do módulo de uma porta aparece nele (`ponModuleId`).
 
 ---
 
@@ -513,7 +551,10 @@ fibras livres e as pontas delas (tudo na mesma transação).
 - Rastreio, impacto e ocupação leem a rede inteira do provedor a cada pedido (RT-22): o tempo cresce com
   o total de linhas, inclusive fibras sem uso; cabos grandes (ex.: 144 fibras) pesam mesmo vazios.
 - O corte da fibra (RN-46) ainda não tem perda própria; o cálculo de sinal fica para o orçamento óptico.
-  A perda da ligação entre splitters (RN-47) é só guardada; o cálculo também fica para lá.
+  A perda da ligação entre splitters (RN-47) é só guardada; o cálculo também fica para lá. A perda padrão
+  das saídas (RN-48) usa valores de referência fixos; a configuração por provedor vem com o sinal esperado.
+- O módulo da porta PON (RN-49) ainda não entra em nenhum cálculo: é o começo (potência) e o limite
+  (sensibilidade) do sinal esperado, etapa seguinte do orçamento óptico.
 - Numeração "maior + 1" e o trigger de fonte única não são protegidos contra requisições
   simultâneas (conflitos de numeração viram 409 pelas constraints).
 - Portas de atendimento geradas por splitter não preenchem lacunas na numeração.

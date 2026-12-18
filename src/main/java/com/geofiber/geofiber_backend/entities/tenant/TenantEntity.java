@@ -41,6 +41,10 @@ public class TenantEntity {
     private Instant createdAt = Instant.now();
 
     /** Só em provedor de demonstração. */
+    /** O catálogo de módulos da porta PON já ganhou as classes genéricas (RN-49). */
+    @Column(name = "pon_modules_seeded", nullable = false)
+    private boolean ponModulesSeeded;
+
     @Column(name = "expires_at")
     private Instant expiresAt;
 }

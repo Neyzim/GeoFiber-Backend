@@ -50,4 +50,9 @@ public class OltPortEntity extends TenantOwnedEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private PortStatusEnum status = PortStatusEnum.FREE;
+
+    /** Módulo (SFP) da porta, do catálogo do provedor (RN-49); opcional. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pon_module_id")
+    private PonModuleEntity ponModule;
 }

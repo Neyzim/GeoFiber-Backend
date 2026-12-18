@@ -1,5 +1,6 @@
 package com.geofiber.geofiber_backend.entities.cable;
 
+import com.geofiber.geofiber_backend.entities.box.BoxAssetEntity;
 import com.geofiber.geofiber_backend.entities.tenant.TenantOwnedEntity;
 
 import com.geofiber.geofiber_backend.enums.OpticalColorEnum;
@@ -24,8 +25,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "fiber", uniqueConstraints = {
-    @UniqueConstraint(name = "uq_fiber_absolute_number", columnNames = {"cable_id", "absolute_number"}),
-    @UniqueConstraint(name = "uq_fiber_tube_number", columnNames = {"tube_id", "number_in_tube"})
+    @UniqueConstraint(name = "uq_fiber_absolute_number", columnNames = {"cable_id", "absolute_number", "start_box_id"}),
+    @UniqueConstraint(name = "uq_fiber_tube_number", columnNames = {"tube_id", "number_in_tube", "start_box_id"})
 })
 @Getter
 @Setter
@@ -56,4 +57,14 @@ public class FiberEntity extends TenantOwnedEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private FiberStatusEnum status = FiberStatusEnum.AVAILABLE;
+
+    /** Caixa onde o pedaço começa (sangria, RN-46); nulo = início do cabo. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "start_box_id")
+    private BoxAssetEntity startBox;
+
+    /** Caixa onde o pedaço termina (sangria, RN-46); nulo = fim do cabo. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "end_box_id")
+    private BoxAssetEntity endBox;
 }

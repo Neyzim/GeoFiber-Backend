@@ -1,6 +1,6 @@
 package com.geofiber.geofiber_backend.services.imports;
 
-import com.geofiber.geofiber_backend.services.common.OwnershipGuard;
+import com.geofiber.geofiber_backend.security.CurrentUserProvider;
 
 import com.geofiber.geofiber_backend.dto.imports.NetworkImportRequest;
 import com.geofiber.geofiber_backend.dto.imports.NetworkImportRequest.CableItem;
@@ -57,7 +57,7 @@ public class NetworkImportService {
     private final CableAttachmentRepository attachmentRepository;
     private final FiberTerminationRepository terminationRepository;
 
-    private final OwnershipGuard ownership;
+    private final CurrentUserProvider currentUser;
 
     public NetworkImportService(
         BoxRepository boxRepository,
@@ -65,9 +65,9 @@ public class NetworkImportService {
         CableRepository cableRepository,
         CableAttachmentRepository attachmentRepository,
         FiberTerminationRepository terminationRepository,
-        OwnershipGuard ownership
+        CurrentUserProvider currentUser
     ) {
-        this.ownership = ownership;
+        this.currentUser = currentUser;
         this.boxRepository = boxRepository;
         this.oltRepository = oltRepository;
         this.cableRepository = cableRepository;
@@ -172,7 +172,6 @@ public class NetworkImportService {
         for (ElementItem item : elements) {
             if (item.action() == ImportActionEnum.MOVE && item.kind() == ImportKindEnum.BOX) {
                 BoxAssetEntity box = boxRepository.findById(item.id()).orElseThrow(notFound("Box"));
-                ownership.requireOwner(box.getCreatedBy());
                 boxes.put(item.ref(), box);
             }
         }
@@ -184,7 +183,6 @@ public class NetworkImportService {
         for (ElementItem item : elements) {
             if (item.action() == ImportActionEnum.MOVE && item.kind() == ImportKindEnum.OLT) {
                 OltAssetEntity olt = oltRepository.findById(item.id()).orElseThrow(notFound("OLT"));
-                ownership.requireOwner(olt.getCreatedBy());
                 olts.put(item.ref(), olt);
             }
         }
@@ -198,7 +196,6 @@ public class NetworkImportService {
                 continue;
             }
             CableAssetEntity cable = cableRepository.findById(item.id()).orElseThrow(notFound("Cable"));
-            ownership.requireOwner(cable.getCreatedBy());
             if (terminationRepository.existsConnectedFiberInCable(cable.getId())) {
                 throw conflict(CONNECTED_CABLE_MESSAGE);
             }
@@ -264,7 +261,7 @@ public class NetworkImportService {
 
     private BoxAssetEntity newBox(ElementItem item, InfrastructureStatusEnum usageStatus) {
         BoxAssetEntity box = new BoxAssetEntity();
-        box.setCreatedBy(ownership.currentUserId());
+        box.setCreatedBy(currentUser.current().id());
         box.setName(item.name().strip());
         box.setDescription(blankToNull(item.description()));
         box.setType(item.type());
@@ -275,7 +272,7 @@ public class NetworkImportService {
 
     private OltAssetEntity newOlt(ElementItem item, InfrastructureStatusEnum usageStatus) {
         OltAssetEntity olt = new OltAssetEntity();
-        olt.setCreatedBy(ownership.currentUserId());
+        olt.setCreatedBy(currentUser.current().id());
         olt.setName(item.name().strip());
         olt.setDescription(blankToNull(item.description()));
         olt.setUsageStatus(usageStatus);
@@ -285,7 +282,7 @@ public class NetworkImportService {
 
     private CableAssetEntity newCable(CableItem item, InfrastructureStatusEnum usageStatus) {
         CableAssetEntity cable = new CableAssetEntity();
-        cable.setCreatedBy(ownership.currentUserId());
+        cable.setCreatedBy(currentUser.current().id());
         cable.setName(item.name().strip());
         cable.setDescription(blankToNull(item.description()));
         cable.setRole(item.role());

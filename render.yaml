@@ -1,4 +1,4 @@
-# Blueprint do Render (plano gratuito). Passo a passo e valores das variáveis: docs/PUBLICAR-GRATUITO.md
+# Blueprint do Render (plano gratuito). Passo a passo e valores das variáveis: docs/PUBLICAR.md (seção 8)
 # As variáveis com "sync: false" são preenchidas no painel do Render e nunca ficam no repositório.
 services:
   - type: web

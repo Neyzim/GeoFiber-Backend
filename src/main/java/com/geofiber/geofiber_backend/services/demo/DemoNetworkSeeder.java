@@ -29,6 +29,7 @@ import com.geofiber.geofiber_backend.enums.box.BoxTypeEnum;
 import com.geofiber.geofiber_backend.enums.cable.CableAttachmentRoleEnum;
 import com.geofiber.geofiber_backend.enums.cable.CableRoleEnum;
 import com.geofiber.geofiber_backend.enums.customer.CustomerStatusEnum;
+import com.geofiber.geofiber_backend.services.audit.AuditSwitch;
 import com.geofiber.geofiber_backend.services.box.BoxService;
 import com.geofiber.geofiber_backend.services.cable.CableAttachmentService;
 import com.geofiber.geofiber_backend.services.cable.CableService;
@@ -75,13 +76,15 @@ public class DemoNetworkSeeder {
     private final SplitterService splitters;
     private final ServicePortService servicePorts;
     private final CustomerService customers;
+    private final AuditSwitch audit;
 
     public DemoNetworkSeeder(
         OltService olts, OltPortService oltPorts, BoxService boxes, CableService cables,
         CableAttachmentService attachments, CableStructureService structures, FiberService fibers,
         TrayService trays, SpliceService splices, SplitterService splitters,
-        ServicePortService servicePorts, CustomerService customers
+        ServicePortService servicePorts, CustomerService customers, AuditSwitch audit
     ) {
+        this.audit = audit;
         this.olts = olts;
         this.oltPorts = oltPorts;
         this.boxes = boxes;
@@ -105,8 +108,10 @@ public class DemoNetworkSeeder {
         CableStructureResponse.Tube distribution;
     }
 
+    /** A rede de exemplo não é ação do visitante: fica fora do histórico de alterações. */
     @Transactional
     public void seed() {
+        audit.offForCurrentTransaction();
         Network net = new Network();
         olt(net);
         boxes(net);
@@ -161,7 +166,7 @@ public class DemoNetworkSeeder {
 
         trays.create(net.ceo.id(), new TrayRequest(1, 12));
         SplitterResponse ceoSplitter = splitters.create(net.ceo.id(),
-            new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null, false));
+            new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null, false, null));
         linkPort(ceoSplitter, port(ceoSplitter, 1), trunk1, FiberEndEnum.B);
         for (int n = 1; n <= CTO_NAMES.length; n++) {
             // Saídas do splitter: portas 2..N+1; na tela, saídas 1..N.
@@ -170,7 +175,7 @@ public class DemoNetworkSeeder {
 
         for (int n = 1; n <= CTO_NAMES.length; n++) {
             SplitterResponse splitter = splitters.create(net.ctos.get(n - 1).id(),
-                new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null, null));
+                new SplitterRequest(SplitterRatioEnum.RATIO_1_8, true, null, null, null));
             linkPort(splitter, port(splitter, 1), fiber(net.distribution, n), FiberEndEnum.B);
         }
 

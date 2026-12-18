@@ -1,4 +1,4 @@
-# Imagem do backend para hospedagem em container (Render). Passo a passo: docs/PUBLICAR-GRATUITO.md
+# Imagem do backend para hospedagem em container (Render). Passo a passo: docs/PUBLICAR.md (seção 8)
 
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /workspace

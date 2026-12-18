@@ -13,7 +13,7 @@ import javax.sql.DataSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Hospedagem gratuita (docs/PUBLICAR-GRATUITO.md): o Render injeta a porta em {@code PORT} e o pooler
+ * Hospedagem gratuita (docs/PUBLICAR.md, seção 8): o Render injeta a porta em {@code PORT} e o pooler
  * do Supabase limita conexões ({@code DB_POOL_SIZE}). Sem essas variáveis, valem os padrões locais.
  */
 class HostingPropertiesIT extends IntegrationTest {

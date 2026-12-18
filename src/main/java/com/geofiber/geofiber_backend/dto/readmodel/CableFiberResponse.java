@@ -3,6 +3,8 @@ package com.geofiber.geofiber_backend.dto.readmodel;
 import com.geofiber.geofiber_backend.enums.FiberStatusEnum;
 import com.geofiber.geofiber_backend.enums.OpticalColorEnum;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -16,6 +18,8 @@ public record CableFiberResponse(
     Integer absoluteNumber,
     OpticalColorEnum color,
     FiberStatusEnum status,
-    List<FiberEndResponse> ends
+    List<FiberEndResponse> ends,
+    @Schema(description = "Caixa onde este pedaço da fibra começa (fibra cortada); nulo = início do cabo") UUID startBoxId,
+    @Schema(description = "Caixa onde este pedaço da fibra termina (fibra cortada); nulo = fim do cabo") UUID endBoxId
 ) {
 }

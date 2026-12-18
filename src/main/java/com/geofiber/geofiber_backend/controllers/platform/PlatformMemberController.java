@@ -70,7 +70,7 @@ public class PlatformMemberController {
     }
 
     @PatchMapping("/{userId}/role")
-    @Operation(summary = "Muda o papel de um membro", description = "ADMIN ou MEMBER neste provedor.")
+    @Operation(summary = "Muda o papel de um membro", description = "ADMIN, MEMBER ou VIEWER neste provedor.")
     public UserResponse setRole(@PathVariable UUID tenantId, @PathVariable UUID userId,
                                 @Valid @RequestBody SetRoleRequest request) {
         return UserResponse.from(users.setMemberRole(currentUser.current().id(), tenantId, userId, request.role()));

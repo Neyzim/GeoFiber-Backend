@@ -1,7 +1,8 @@
 package com.geofiber.geofiber_backend.services.olt;
 
+import com.geofiber.geofiber_backend.dto.olt.OltPortModuleRequest;
+import com.geofiber.geofiber_backend.entities.olt.PonModuleEntity;
 import com.geofiber.geofiber_backend.entities.olt.OltAssetEntity;
-import com.geofiber.geofiber_backend.services.common.OwnershipGuard;
 import com.geofiber.geofiber_backend.dto.olt.OltPortRequest;
 import com.geofiber.geofiber_backend.dto.olt.OltPortResponse;
 import com.geofiber.geofiber_backend.entities.olt.OltPortEntity;
@@ -33,8 +34,7 @@ public class OltPortService {
     private final FiberTerminationRepository terminationRepository;
     private final FiberTerminationService terminationService;
     private final CableAttachmentService cableAttachmentService;
-
-    private final OwnershipGuard ownership;
+    private final PonModuleService ponModuleService;
 
     public OltPortService(
         OltRepository oltRepository,
@@ -42,33 +42,55 @@ public class OltPortService {
         FiberTerminationRepository terminationRepository,
         FiberTerminationService terminationService,
         CableAttachmentService cableAttachmentService,
-        OwnershipGuard ownership
+        PonModuleService ponModuleService
     ) {
-        this.ownership = ownership;
         this.oltRepository = oltRepository;
         this.oltPortRepository = oltPortRepository;
         this.terminationRepository = terminationRepository;
         this.terminationService = terminationService;
         this.cableAttachmentService = cableAttachmentService;
+        this.ponModuleService = ponModuleService;
     }
 
     public OltPortResponse create(UUID oltId, OltPortRequest request) {
         OltPortEntity port = new OltPortEntity();
         OltAssetEntity olt = oltRepository.findById(oltId).orElseThrow(notFound("OLT"));
-        ownership.requireOwner(olt.getCreatedBy());
         port.setOlt(olt);
         return apply(port, null, request);
     }
 
     public OltPortResponse update(UUID oltId, UUID portId, OltPortRequest request) {
         OltPortEntity port = getPort(oltId, portId);
-        ownership.requireOwner(port.getOlt().getCreatedBy());
         return apply(port, terminationRepository.findByOltPort_Id(portId).orElse(null), request);
+    }
+
+    /** Põe (ou tira, com nulo) o módulo numa porta; a fibra e a situação não mudam (RN-49). */
+    public OltPortResponse setModule(UUID oltId, UUID portId, OltPortModuleRequest request) {
+        OltPortEntity port = getPort(oltId, portId);
+        port.setPonModule(request.ponModuleId() == null ? null : ponModuleService.get(request.ponModuleId()));
+        oltPortRepository.flush();
+        return toResponse(port, terminationRepository.findByOltPort_Id(portId).orElse(null));
+    }
+
+    /** O mesmo módulo em todas as portas da OLT ou só nas da placa pedida; devolve as portas alteradas. */
+    public List<OltPortResponse> setModuleInBulk(UUID oltId, OltPortModuleRequest request) {
+        if (!oltRepository.existsById(oltId)) {
+            throw notFound("OLT").get();
+        }
+        PonModuleEntity module = request.ponModuleId() == null ? null : ponModuleService.get(request.ponModuleId());
+        List<OltPortEntity> chosen = oltPortRepository.findAllByOlt_IdOrderBySlotNumberAscPortNumberAsc(oltId).stream()
+            .filter(port -> request.slotNumber() == null || request.slotNumber().equals(port.getSlotNumber()))
+            .toList();
+        chosen.forEach(port -> port.setPonModule(module));
+        oltPortRepository.flush();
+        Map<UUID, FiberTerminationEntity> terminations = terminationRepository
+            .findAllByOltPort_IdIn(chosen.stream().map(OltPortEntity::getId).toList()).stream()
+            .collect(Collectors.toMap(t -> t.getOltPort().getId(), Function.identity()));
+        return chosen.stream().map(port -> toResponse(port, terminations.get(port.getId()))).toList();
     }
 
     public void delete(UUID oltId, UUID portId) {
         OltPortEntity port = getPort(oltId, portId);
-        ownership.requireOwner(port.getOlt().getCreatedBy());
         if (terminationRepository.findByOltPort_Id(portId).isPresent()) {
             throw conflict("OLT port is connected");
         }
@@ -115,7 +137,9 @@ public class OltPortService {
         return new OltPortResponse(
             port.getId(), port.getOlt().getId(), port.getSlotNumber(), port.getPortNumber(), port.getStatus(),
             termination == null ? null : termination.getFiber().getId(),
-            termination == null ? null : termination.getFiberEnd()
+            termination == null ? null : termination.getFiberEnd(),
+            port.getPonModule() == null ? null : port.getPonModule().getId(),
+            port.getPonModule() == null ? null : port.getPonModule().getName()
         );
     }
 }

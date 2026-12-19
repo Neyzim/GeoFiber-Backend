@@ -2,7 +2,7 @@
 
 Este documento diz o que configurar no servidor para colocar o backend no ar junto do frontend, sem
 expor dados nem detalhes internos. As regras da API estão em `docs/API.md`; os requisitos técnicos em
-`docs/SPECS.md` (RT-06 e RT-14). O lado do front está no `README.md` do frontend, seção "Publicar".
+`docs/SPECS.md` (RT-06 e RT-14). O lado do front está em `docs/CONFIGURACAO.md` do frontend, seção "Publicar".
 
 Há dois jeitos: **servidor próprio** (seções 1–7, para uso real) e **de graça** (seção 8, Supabase +
 Render + Netlify, para testar e mostrar).
@@ -150,16 +150,13 @@ server {
 O certificado pode vir do Let's Encrypt (`certbot --nginx`). Sem https, o navegador recusa o cookie
 `Secure` e ninguém consegue continuar conectado.
 
-## 6. O que já foi feito no código (revisão de 2026-11-22)
+## 6. Proteções que já vêm ligadas
 
-- Swagger e OpenAPI desligados por padrão (`springdoc.*` em `application.properties`, chave
-  `API_DOCS_ENABLED`). Teste: `docs/OpenApiDisabledIT`.
-- Limite de login: `security/LoginAttemptLimiter` + `controllers/auth/TooManyLoginAttemptsException`;
-  5 senhas erradas em 15 min → `429` com `Retry-After` por 15 min. Testes: `LoginAttemptLimiterTest`
-  e `AuthIT.fiveWrongPasswordsBlockTheLoginForFifteenMinutes`.
-- Já estava certo: erros 500 sem detalhe interno, cookie `HttpOnly`/`Secure`/`SameSite=Strict`,
-  refresh guardado só como SHA-256, mensagem única para e-mail inexistente e senha errada, `.env`
-  fora do Git, usuários só para `ADMIN`.
+Não precisam de configuração além da seção 2:
+
+- Swagger e OpenAPI desligados (só ligam com `API_DOCS_ENABLED=true`).
+- Limite de login: 5 senhas erradas em 15 min bloqueiam novas tentativas por 15 min (`429`).
+- Cookie da sessão `HttpOnly`, `Secure` e `SameSite=Strict`; erros `500` sem detalhe interno.
 
 ## 7. Conferência antes de abrir para os técnicos
 
@@ -282,6 +279,9 @@ Se o nome `geofiber-backend` estiver ocupado, o Render dá outro endereço `*.on
 - **Supabase pausa** o projeto após 7 dias sem uso. O backend passa a falhar ao subir (erro de conexão
   nos logs do Render). Reative no painel do Supabase (**Restore project**) e, no Render,
   **Manual Deploy → Restart service**.
+- **Conexão derrubada na subida.** O Supabase às vezes fecha a conexão antes do fim (`SSL error: Remote host
+  terminated the handshake` ou `Broken pipe` nos logs). O backend insiste por 60 s antes de desistir. Se ainda assim
+  não subir, veja no painel do Supabase se o projeto está ativo e se há algo em *Network Bans*.
 - Banco até **500 MB**; o Render dá 512 MB de memória (a imagem limita o heap da JVM a 60%).
 - **Sem backup baixável** no plano gratuito. Faça à mão, com um `pg_dump` da mesma versão maior do
   Postgres do projeto (veja em *Settings → Infrastructure*), usando a string do Session pooler:

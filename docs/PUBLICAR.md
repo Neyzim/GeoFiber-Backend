@@ -279,6 +279,9 @@ Se o nome `geofiber-backend` estiver ocupado, o Render dá outro endereço `*.on
 - **Supabase pausa** o projeto após 7 dias sem uso. O backend passa a falhar ao subir (erro de conexão
   nos logs do Render). Reative no painel do Supabase (**Restore project**) e, no Render,
   **Manual Deploy → Restart service**.
+- **Conexão derrubada na subida.** O Supabase às vezes fecha a conexão antes do fim (`SSL error: Remote host
+  terminated the handshake` ou `Broken pipe` nos logs). O backend insiste por 60 s antes de desistir. Se ainda assim
+  não subir, veja no painel do Supabase se o projeto está ativo e se há algo em *Network Bans*.
 - Banco até **500 MB**; o Render dá 512 MB de memória (a imagem limita o heap da JVM a 60%).
 - **Sem backup baixável** no plano gratuito. Faça à mão, com um `pg_dump` da mesma versão maior do
   Postgres do projeto (veja em *Settings → Infrastructure*), usando a string do Session pooler:

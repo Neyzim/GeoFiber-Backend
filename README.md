@@ -65,7 +65,7 @@ flowchart LR
 
 ## Qualidade
 
-**381 testes automatizados.** Os de integração sobem um PostgreSQL + PostGIS real com Testcontainers, em vez de um
+**382 testes automatizados.** Os de integração sobem um PostgreSQL + PostGIS real com Testcontainers, em vez de um
 banco simulado. Há testes específicos para o isolamento entre provedores, os papéis de acesso e o número de consultas.
 
 ## Rodar na sua máquina

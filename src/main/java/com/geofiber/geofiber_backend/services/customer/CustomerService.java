@@ -170,6 +170,7 @@ public class CustomerService {
         return port;
     }
 
+    // Mapper, Agrupar em um pacote e classe
     private CustomerResponse toResponse(CustomerEntity customer) {
         ServicePortEntity port = customer.getServicePort();
         return new CustomerResponse(
